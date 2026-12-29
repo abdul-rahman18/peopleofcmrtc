@@ -59,7 +59,16 @@ export function makeMaterials(base: string, loader: THREE.TextureLoader) {
   }
   // Outside
   surface('white', 'plaster', 0xe9f1ff, 3)
-  surface('pale', 'plaster', 0xd3dbe5, 3)
+  // The photographed tile covers two metres. Its roughness is nearly uniform.
+  const facadeFinish = {
+    map: tex('exterior-plaster_d', true),
+    normalMap: tex('exterior-plaster_n', false),
+    normalScale: new THREE.Vector2(0.68, 0.68),
+    roughness: 0.92,
+  }
+  m.ivory = new THREE.MeshStandardMaterial({ ...facadeFinish, color: 0xfff2d9 })
+  m.pale = new THREE.MeshStandardMaterial({ ...facadeFinish, color: 0xe6e8e2 })
+  m.ivory.userData.size = m.pale.userData.size = 2
   surface('grey', 'plaster', 0xb8bfc8, 3)
   surface('blue', 'plaster', 0x5f97d8, 3)
   surface('steelblue', 'plaster', 0xa6d2ee, 3)
@@ -109,11 +118,78 @@ export function makeMaterials(base: string, loader: THREE.TextureLoader) {
   plain('courtgreen', 0x1c9a78, 0.6)
   plain('counter', 0xf3efe6, 0.35)
   plain('bark', 0x7b6a58, 0.95)
-  plain('glass', 0x16222a, 0.08, { metalness: 0.35, envMapIntensity: 1.3 })
+  plain('glass', 0x34464f, 0.13, { envMapIntensity: 1.25 })
   plain('darkglass', 0x343c3f, 0.14, { metalness: 0.3, envMapIntensity: 0.7 })
-  plain('blueglass', 0x3a626c, 0.1, { metalness: 0.4, envMapIntensity: 1.3 })
+  plain('blueglass', 0x456b7a, 0.11, { envMapIntensity: 1.25 })
   plain('litglass', 0x2a2620, 0.2, { emissive: 0xffc677, emissiveIntensity: 0 })
+  plain('spandrel', 0x294552, 0.24)
   plain('clear', 0xbfd8e0, 0.05, { transparent: true, opacity: 0.18, side: THREE.DoubleSide })
+  // The reflected ray meets the actual driveway tree line, baked looking west across
+  // z=5 .. -155 and y=0 .. 16. The existing sky probe supplies the changing daylight.
+  const trees = tex('window-trees', false)
+  trees.wrapS = trees.wrapT = THREE.ClampToEdgeWrapping
+  const roomLight = { value: 0 }
+  plain('facadePane', 0x364854, 0.11, {
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  })
+  const pane = m.facadePane
+  pane.forceSinglePass = true
+  pane.userData.noShadow = true
+  pane.onBeforeRender = () => { roomLight.value = Math.min(1, m.litglass.emissiveIntensity / 1.5) }
+  pane.onBeforeCompile = (shader) => {
+    shader.uniforms.driveTrees = { value: trees }
+    shader.uniforms.afterDark = roomLight
+    shader.vertexShader = 'varying vec3 windowPosition;\n' + shader.vertexShader.replace(
+      '#include <project_vertex>', '#include <project_vertex>\nwindowPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+    )
+    shader.fragmentShader = 'varying vec3 windowPosition;\nuniform sampler2D driveTrees;\nuniform float afterDark;\n' + shader.fragmentShader.replace(
+      '#include <opaque_fragment>', `
+        vec3 toEye = normalize(cameraPosition - windowPosition);
+        vec3 surfaceNormal = transformDirectionByInverseViewMatrix(normal, viewMatrix);
+        vec3 reflected = reflect(-toEye, surfaceNormal);
+        float rayLength = (-12. - windowPosition.x) / (abs(reflected.x) > .001 ? reflected.x : .001);
+        vec3 treePlane = windowPosition + rayLength * reflected;
+        vec2 treeUV = vec2((5. - treePlane.z) / 160., treePlane.y / 16.);
+        float canopy = texture2D(driveTrees, clamp(treeUV, 0., 1.)).r;
+        canopy *= step(0., rayLength) * step(0., treeUV.x) * step(treeUV.x, 1.) * step(0., treeUV.y) * step(treeUV.y, 1.);
+        float fresnel = pow(1. - clamp(abs(dot(toEye, surfaceNormal)), 0., 1.), 5.);
+        #ifdef USE_ENVMAP
+          vec3 reflectedSky = getIBLRadiance(normalize(vViewPosition), normal, roughnessFactor);
+          vec3 glazingReflection = reflectedSky * mix(vec3(.92, .97, 1.), vec3(.07, .13, .08), canopy);
+          #ifdef OPAQUE
+            outgoingLight = mix(outgoingLight, glazingReflection, mix(mix(.23, .045, afterDark), .88, fresnel));
+          #else
+            outgoingLight = glazingReflection + reflectedLight.directSpecular;
+          #endif
+        #endif
+        diffuseColor.a = mix(mix(.29, .10, afterDark), .9, fresnel);
+        #include <opaque_fragment>`,
+    )
+  }
+  // Back-painted panels and modeled upper façades keep their opaque depth.
+  // Transparent panes share the reflection and retain a view into furnished rooms.
+  for (const glass of [m.glass, m.darkglass, m.blueglass, m.litglass, m.spandrel]) {
+    glass.onBeforeCompile = pane.onBeforeCompile
+    glass.onBeforeRender = pane.onBeforeRender
+  }
+  // A soft ceiling wash, rear divider and benches read through the recessed upper
+  // rooms. Shared materials keep both the recess and its glass batched per block.
+  const roomView = canvasTexture(256, 160, (c, w, h) => {
+    const wall = c.createLinearGradient(0, 0, 0, h)
+    wall.addColorStop(0, '#979d9e'); wall.addColorStop(0.17, '#d4d0bd')
+    wall.addColorStop(0.68, '#9b9d92'); wall.addColorStop(1, '#606560')
+    c.fillStyle = wall; c.fillRect(0, 0, w, h)
+    c.fillStyle = '#92948a'; c.fillRect(w * 0.72, 0, w * 0.035, h)
+    c.fillStyle = '#43534d'; c.fillRect(w * 0.14, h * 0.37, w * 0.33, h * 0.23)
+    c.fillStyle = '#5d6258'; c.fillRect(w * 0.06, h * 0.79, w * 0.55, h * 0.025)
+    c.fillStyle = '#454e49'; c.fillRect(w * 0.07, h * 0.81, w * 0.025, h * 0.19)
+    c.fillRect(w * 0.57, h * 0.81, w * 0.025, h * 0.19)
+  })
+  plain('windowRoom', 0x646e71, 0.95, { map: roomView })
+  plain('windowRoomLit', 0x717670, 0.95, {
+    map: roomView, emissiveMap: roomView, emissive: 0xffda99, emissiveIntensity: 0,
+  })
+  m.windowRoomLit.onBeforeRender = () => { m.windowRoomLit.emissiveIntensity = m.litglass.emissiveIntensity * 0.8 }
   plain('mirror', 0xdfe8ee, 0.04, { metalness: 1 })
   plain('tube', 0xffffff, 0.5, { emissive: 0xf4f8ff, emissiveIntensity: 2.2 })
   plain('lamp', 0xffffff, 0.5, { emissive: 0xffdca0, emissiveIntensity: 0 })

@@ -1,0 +1,17 @@
+Basketball Hoop and Football Goal by tevy.dev
+The author dedicated both original models and their textures to the public domain
+under CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/
+
+Basketball Hoop v1
+https://tevy.dev/models/basketball-hoop
+https://tevy.dev/models/basketball-hoop/v1/lod0.glb
+
+Football Goal v1
+https://tevy.dev/models/football-goal
+https://tevy.dev/models/football-goal/v1/lod0.glb
+
+Campus adaptations: decoded geometry, repacked textures as JPEG/PNG and kept
+the original nets. The basketball bracket and glass were adapted for the
+court's 3.05 m ring height and 1.80 x 1.05 m backboard. The football frame was
+resized for a clear 3.00 x 2.00 m opening, with round 8 cm posts and 1.35 m net
+depth. These are game equipment choices, not surveyed CMRTC dimensions.

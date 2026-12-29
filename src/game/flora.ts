@@ -11,8 +11,6 @@ const sway = (mat: THREE.Material, amount: number, solid = false) => {
   mat.onBeforeCompile = (s) => {
     // Leaves and blades take the same light from both sides
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
-    // Leaves right in front of the camera thin out, so they never hide the player
-    s.fragmentShader = s.fragmentShader.replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\n if (fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) > smoothstep(2.8, 4.8, vViewPosition.z)) discard;')
     if (solid) s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb /= max(diffuseColor.a, .12); diffuseColor.a = min(1., diffuseColor.a * 1.2);')
     s.uniforms.wind = wind
     s.vertexShader = 'uniform float wind;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -38,21 +36,35 @@ function palm(): Part[] {
   trunk.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); trunk.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); trunk.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2)); trunk.setIndex(i)
   const bark = canvasTexture(64, 256, (c, w, h) => { c.fillStyle = '#8d8071'; c.fillRect(0, 0, w, h); for (let y = 0; y < h; y += 14) { c.fillStyle = `rgba(50,40,30,${0.25 + Math.random() * 0.2})`; c.fillRect(0, y, w, 3) } }, true)
   const leaf = canvasTexture(128, 512, (c, w, h) => {
-    for (let y = 6; y < h - 8; y += 5) { const l = Math.sin(Math.min(1, (h - y) / h + 0.12) * Math.PI * 0.62) * w * 0.48 * (y > h - 60 ? 0.35 : 1); for (const s of [-1, 1]) { c.strokeStyle = ['#4d7a2c', '#5f8d34', '#3f6a26'][Math.floor(Math.random() * 3)]; c.lineWidth = 3.4; c.beginPath(); c.moveTo(w / 2, y); c.lineTo(w / 2 + s * l, y - 22 - Math.random() * 8); c.stroke() } }
-    c.strokeStyle = '#8fa24a'; c.lineWidth = 5; c.beginPath(); c.moveTo(w / 2, 0); c.lineTo(w / 2, h); c.stroke()
+    const greens = ['#29482a', '#3b5935', '#345533', '#435d33', '#2b4930']
+    for (let row = 1; row < 72; row++) {
+      const t = row / 72, y = t * h
+      const length = w * 0.47 * Math.pow(Math.sin(t * Math.PI), 0.68)
+      for (const side of [-1, 1]) {
+        const tip = w / 2 + side * length, droop = 14 + 25 * Math.sin(t * Math.PI)
+        c.fillStyle = greens[(row * 3 + side + 1) % greens.length]
+        c.beginPath()
+        c.moveTo(w / 2, y)
+        c.quadraticCurveTo(w / 2 + side * length * 0.56, y - 5, tip, y - droop)
+        c.quadraticCurveTo(w / 2 + side * length * 0.55, y - 11, w / 2, y - 4)
+        c.fill()
+      }
+    }
+    c.strokeStyle = '#596638'; c.lineWidth = 2.5
+    c.beginPath(); c.moveTo(w / 2, 0); c.lineTo(w / 2, h); c.stroke()
   })
   const lp: number[] = [], lu: number[] = [], li: number[] = [], ln: number[] = []
-  for (let f = 0; f < 17; f++) {
-    const a = f * 2.399, lift = 0.95 - (f / 17) * 1.15, len = 2.7 + ((f * 7) % 5) * 0.12, base = lp.length / 3
+  for (let f = 0; f < 24; f++) {
+    const a = f * 2.399, lift = 1.25 - (f / 24) * 1.4, len = 2.7 + ((f * 7) % 5) * 0.12, base = lp.length / 3
     for (let k = 0; k <= 6; k++) {
-      const t = k / 6, r = len * t * (0.75 + 0.25 * Math.cos(lift)), y = 5.15 + lift * len * t - 1.55 * t * t * len * 0.62, w = 0.42
+      const t = k / 6, r = len * t * (0.75 + 0.25 * Math.cos(lift)), y = 5.15 + lift * len * t - 1.55 * t * t * len * 0.62, w = 0.56
       for (const s of [-1, 1]) { lp.push(0.1 + Math.cos(a) * r - Math.sin(a) * s * w, y - 0.13, Math.sin(a) * r + Math.cos(a) * s * w); ln.push(Math.cos(a) * 0.3, 0.95, Math.sin(a) * 0.3); lu.push(s < 0 ? 0 : 1, 1 - t) }
       if (k < 6) { const q = base + k * 2; li.push(q, q + 1, q + 2, q + 1, q + 3, q + 2) }
     }
   }
   const fr = new THREE.BufferGeometry()
   fr.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3)); fr.setAttribute('normal', new THREE.Float32BufferAttribute(ln, 3)); fr.setAttribute('uv', new THREE.Float32BufferAttribute(lu, 2)); fr.setIndex(li)
-  return [{ geometry: trunk, material: new THREE.MeshStandardMaterial({ map: bark, roughness: 0.95 }) }, { geometry: fr, material: new THREE.MeshStandardMaterial({ map: leaf, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.7 }) }]
+  return [{ geometry: trunk, material: new THREE.MeshStandardMaterial({ map: bark, roughness: 0.95 }) }, { geometry: fr, material: new THREE.MeshStandardMaterial({ map: leaf, color: 0x809276, alphaTest: 0.32, side: THREE.DoubleSide, roughness: 0.92, envMapIntensity: 0.4 }) }]
 }
 
 export class Flora {
@@ -70,24 +82,32 @@ export class Flora {
         const mat = m.material as THREE.MeshStandardMaterial
         mat.metalness = 0; mat.roughness = 1
         if (mat.name === 'leaf') { mat.alphaTest = 0.45; mat.side = THREE.DoubleSide; mat.transparent = false; mat.color.setHex(name.startsWith('bush') ? 0xa9c468 : 0xaec26c); mat.envMapIntensity = 0.5 }
-        else mat.color.setHex(0xb8a48e)
+        else if (name !== 'campus-palm') mat.color.setHex(0xb8a48e)
         out.push({ geometry: m.geometry.clone().applyMatrix4(m.matrixWorld), material: mat })
       })
       return out
     }
     const kinds = ['tree-a', 'tree-b', 'bush'] as const
-    const parts = await Promise.all(kinds.flatMap((k) => [read(k), read(k + '-far')]))
+    const [parts, palmParts] = await Promise.all([
+      Promise.all(kinds.flatMap((k) => [read(k), read(k + '-far')])),
+      read('campus-palm').catch(() => palm()),
+    ])
     kinds.forEach((kind, q) => this.add(kind, parts[q * 2], parts[q * 2 + 1]))
-    const p = palm()
-    this.add('palm', p, p)
+    this.add('palm', palmParts, palmParts)
     this.grass()
   }
   private add(kind: Spot['kind'], near: Part[], far: Part[]) {
     const spots = this.trees.filter((t) => t.kind === kind)
     if (!spots.length) return
     const make = (parts: Part[], shadow: boolean) => parts.map((p) => {
-      sway(p.material, kind === 'bush' ? 0.02 : 0.006, kind === 'palm')
+      const canvasMap = (p.material as THREE.MeshStandardMaterial).map instanceof THREE.CanvasTexture
+      const amount = kind === 'bush' ? 0.02 : 0.006, solid = kind === 'palm' && canvasMap
+      sway(p.material, amount, solid)
       const m = new THREE.InstancedMesh(p.geometry, p.material, spots.length)
+      if (shadow) {
+        m.customDepthMaterial = new THREE.MeshDepthMaterial()
+        sway(m.customDepthMaterial, amount, solid)
+      }
       m.castShadow = shadow; m.receiveShadow = true; m.frustumCulled = false; m.count = 0
       // Plants in view come first in the list, so the picture can stop there while the shadows use all of them
       m.onBeforeRender = () => { m.count = m.userData.seen }
@@ -100,7 +120,7 @@ export class Flora {
     const o = new THREE.Object3D(), tall = kind === 'bush' ? 1 : 3.4
     const at = spots.map((t) => { o.position.set(t.x, heightAt(t.x, t.z) - 0.04, t.z); o.rotation.y = t.r; o.scale.setScalar(t.s); o.updateMatrix(); return o.matrix.clone() })
     const round = spots.map((t, k) => new THREE.Sphere(new THREE.Vector3(t.x, at[k].elements[13] + tall * t.s, t.z), tall * 1.9 * t.s))
-    this.sets.push({ spots, at, round, group: spots.map(() => 0), seen: spots.map(() => true), meshes: [make(near, true), near === far ? [] : make(far, kind !== 'bush'), near === far || kind === 'bush' ? [] : make(far, false)] })
+    this.sets.push({ spots, at, round, group: spots.map(() => 0), seen: spots.map(() => true), meshes: [make(near, true), near === far ? [] : make(far, true), near === far ? [] : make(far, false)] })
   }
   private grass() {
     const t = canvasTexture(256, 128, (c, w, h) => { for (let k = 0; k < 90; k++) { const x = 8 + Math.random() * (w - 16), l = 34 + Math.random() * 84; c.strokeStyle = ['#6f8f3a', '#86a145', '#58772d', '#a3a758'][k % 4]; c.lineWidth = 2.4; c.beginPath(); c.moveTo(x, h); c.quadraticCurveTo(x + 2, h - l * 0.6, x + (Math.random() - 0.5) * 34, h - l); c.stroke() } })

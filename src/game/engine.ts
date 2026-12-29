@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { gsap } from 'gsap'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { buildCampus, type Campus } from './campus'
 import type { Activity, Art, Character, Chore, Food } from './client'
@@ -8,10 +9,12 @@ import type { Greet, Live, LiveEvent, LiveState, Peer } from './live'
 import { canvasTexture, shrink, sign, makeMaterials, type Materials } from './materials'
 import { People, Person, type Anim } from './people'
 import { DELAY, Track } from './track'
-import { benchSeats, chores, edge, floorAt, foods, frontD, frontK, gym, heightAt, inside, noticeBoards, library, paintWalls, people, pitch, placeAt, places, wings, PLINTH, court, gallery, liftAt, goal, STOREY, roundOf, type ChoreId, type PlaceId } from './plan'
+import { benchSeats, chores, edge, floorAt, foods, frontD, frontK, gym, heightAt, inside, noticeBoards, library, paintWalls, people, pitch, placeAt, places, wings, PLINTH, court, gallery, liftAt, footballGoals, STOREY, roundOf, type ChoreId, type PlaceId } from './plan'
 import type { Backend, Player } from './practice'
 import type { News } from './social'
 import { Sound } from './sound'
+import { ShotGuide } from './shotGuide'
+import { SportNet } from './sportNet'
 import { clockText, DayNight, hourAt } from './sky'
 import { HOME, stalls } from './stalls'
 import { Badminton, Basketball, Cricket, Football, shuttleCourt, type BallMsg, type SportHud } from './sports'
@@ -81,6 +84,9 @@ export class Game {
   campus!: Campus
   day!: DayNight
   walls = new Walls()
+  private shotGuide = new ShotGuide()
+  private basketNet?: SportNet
+  private goalNet?: SportNet
   hoop!: Basketball
   bat!: Cricket
   shuttle!: Badminton
@@ -159,7 +165,7 @@ export class Game {
   private dead = false
   private stop: (() => void)[] = []
   private ray = new THREE.Raycaster()
-  private title = 0
+  private titleShot = { travel: 0 }
   private stroke: Art['strokes'][number] | null = null
 
   constructor(private host: HTMLElement, private opt: Options) {
@@ -197,7 +203,7 @@ export class Game {
     this.scene.add(this.flora.group)
     this.gear()
     let done = 0
-    const jobs: Promise<unknown>[] = [this.flora.load(this.loader, this.opt.base), this.props(), this.people.moves(), new Promise<void>((ok) => { manager.onLoad = () => ok(); manager.onError = (u) => console.warn('Missing file', u) })]
+    const jobs: Promise<unknown>[] = [this.flora.load(this.loader, this.opt.base), this.blockBPortal(), this.props(), this.people.moves(), new Promise<void>((ok) => { manager.onLoad = () => ok(); manager.onError = (u) => console.warn('Missing file', u) })]
     await Promise.all(jobs.map((j) => j.then(() => this.set({ progress: 0.25 + (0.7 * ++done) / jobs.length }))))
     if (this.dead) return
     this.flora.update(this.pos, QUALITY[this.tier].reach)
@@ -256,20 +262,73 @@ export class Game {
     }
     return m
   }
+  private async blockBPortal() {
+    try {
+      const { scene } = await this.loader.loadAsync(`${this.opt.base}architecture/block-b.glb`)
+      if (this.dead) return
+      const { position, fallback } = this.campus.blockBPortal
+      scene.name = 'block-b-entrance'
+      scene.position.copy(position)
+      scene.traverse((node) => {
+        if (node instanceof THREE.Mesh) {
+          // Keep the two authored glazing slots distinct and reflect the same live
+          // campus environment as the neighboring windows.
+          const glass = node.material.name
+          if (glass === '05 • Blue vision glass') node.material = this.mats.blueglass
+          if (glass === '06 • Blue spandrel glass') node.material = this.mats.spandrel
+          node.castShadow = true
+          node.receiveShadow = true
+        }
+      })
+      this.campus.group.add(scene)
+      fallback.removeFromParent()
+    } catch (error) {
+      console.warn('Using the built-in Block B entrance', error)
+    }
+  }
   private async props() {
     const byModel = new Map<string, Campus['props']>()
     for (const p of this.campus.props) byModel.set(p.model, [...(byModel.get(p.model) ?? []), p])
     await Promise.all([...byModel].map(async ([model, list]) => {
       const g = await this.loader.loadAsync(`${this.opt.base}props/${model}.glb`), o = new THREE.Object3D()
+      if (this.dead) return
       g.scene.updateMatrixWorld(true)
       const box = new THREE.Box3().setFromObject(g.scene)
       g.scene.traverse((n) => {
         const m = n as THREE.Mesh
         if (!m.isMesh) return
-        const inst = new THREE.InstancedMesh(m.geometry.clone().applyMatrix4(m.matrixWorld).translate(0, model === 'ceiling_fan' ? 0 : -box.min.y, 0), m.material, list.length)
-        list.forEach((p, k) => { o.position.set(p.x, p.y, p.z); o.rotation.y = p.r; o.scale.setScalar(p.s); o.updateMatrix(); inst.setMatrixAt(k, o.matrix) })
-        inst.castShadow = model !== 'ceiling_fan'; inst.receiveShadow = true; inst.frustumCulled = false; inst.name = 'prop ' + model
+        const lampLens = model === 'street_lamp_01' && (m.material as THREE.Material).name === 'street_lamp_01_glass'
+        const material = lampLens ? this.mats.lamp : m.material
+        const inst = new THREE.InstancedMesh(m.geometry.clone().applyMatrix4(m.matrixWorld).translate(0, model === 'ceiling_fan' ? 0 : -box.min.y, 0), material, list.length)
+        const placeInstances = (angle: number) => {
+          list.forEach((p, k) => {
+            o.position.set(p.x, p.y, p.z)
+            o.rotation.y = p.r + angle
+            o.scale.setScalar(p.s)
+            o.updateMatrix()
+            inst.setMatrixAt(k, o.matrix)
+          })
+          inst.instanceMatrix.needsUpdate = true
+        }
+        placeInstances(0)
+        const materialName = (material as THREE.Material).name
+        if (materialName === 'basketball_hoop_net') this.basketNet = new SportNet(inst, true)
+        if (materialName === 'football_goal_net') this.goalNet = new SportNet(inst, false)
+        inst.castShadow = model !== 'ceiling_fan' && !lampLens; inst.receiveShadow = true; inst.frustumCulled = false; inst.name = 'prop ' + model
         this.scene.add(inst)
+        if (model === 'ceiling_fan' && m.name === 'ceiling_fan_blades') {
+          inst.name = 'prop ceiling_fan_blades'
+          inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+          const motion = gsap.matchMedia()
+          motion.add('(prefers-reduced-motion: no-preference)', () => {
+            const rotor = { angle: 0 }
+            gsap.to(rotor, {
+              angle: Math.PI * 2, duration: 1.8, repeat: -1, ease: 'none',
+              onUpdate: () => placeInstances(rotor.angle),
+            })
+          })
+          this.stop.push(() => motion.revert())
+        }
       })
     }))
   }
@@ -277,11 +336,11 @@ export class Game {
   private floods() {
     for (const [x, z] of [[-46.5, -122], [-46.5, -150]]) {
       const g = new THREE.Group(), m = new THREE.MeshStandardMaterial({ color: 0x9aa0a4, metalness: 0.7, roughness: 0.45 }), pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 8, 12), m)
-      pole.position.y = 4; pole.castShadow = true; g.add(pole)
-      for (const s of [-1, 1]) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 0.6), m), l = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.34), this.mats.lamp); b.position.set(0.1, 7.9, s * 0.4); b.rotation.z = -0.5; l.position.set(0.17, 7.87, s * 0.4); l.rotation.set(0, Math.PI / 2, 0); g.add(b, l) }
+      pole.position.y = 4; pole.castShadow = pole.receiveShadow = true; g.add(pole)
+      for (const s of [-1, 1]) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 0.6), m), l = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.34), this.mats.lamp); b.position.set(0.1, 7.9, s * 0.4); b.rotation.z = -0.5; b.castShadow = b.receiveShadow = true; l.position.set(0.17, 7.87, s * 0.4); l.rotation.set(0, Math.PI / 2, 0); g.add(b, l) }
       const y = heightAt(x, z); g.position.set(x, y, z); this.scene.add(g)
-      this.campus.boxes.push({ x0: x - 0.12, x1: x + 0.12, y0: -1, y1: 8, z0: z - 0.12, z1: z + 0.12 })
-      this.campus.lamps.push({ x: x + 5, y: y + 6.6, z, color: 0xfff0d8, power: 130, always: false })
+      this.campus.boxes.push({ x0: x - 0.12, x1: x + 0.12, y0: y, y1: y + 8, z0: z - 0.12, z1: z + 0.12 })
+      this.campus.lamps.push({ x: x + 0.28, y: y + 7.87, z, color: 0xfff0d8, power: 130, always: false })
     }
   }
   private boardFaces: THREE.CanvasTexture[] = []
@@ -345,7 +404,7 @@ export class Game {
   }
   /** Balls, bats, bars and doors made from simple shapes. */
   private gear() {
-    const mesh = (g: THREE.BufferGeometry, color: number, rough = 0.6, metal = 0) => { const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal })); m.castShadow = true; return m }
+    const mesh = (g: THREE.BufferGeometry, color: number, rough = 0.6, metal = 0) => { const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal })); m.castShadow = m.receiveShadow = true; return m }
     const ball = new THREE.Group(), core = mesh(new THREE.SphereGeometry(0.12, 24, 16), 0xc9642a, 0.75)
     ball.add(core)
     for (const r of [[0, 0, 0], [Math.PI / 2, 0, 0], [0, Math.PI / 2, 0]]) { const l = mesh(new THREE.TorusGeometry(0.1205, 0.0025, 6, 40), 0x1c1512); l.rotation.set(r[0], r[1], r[2]); ball.add(l) }
@@ -355,8 +414,10 @@ export class Game {
     this.hoop = new Basketball(ball); this.bat = new Cricket(red); this.shuttle = new Badminton(cock)
     cock.position.set(shuttleCourt.x, 0.1, shuttleCourt.z + 2)
     const white = canvasTexture(256, 128, (c, w, h) => { c.fillStyle = '#f3f3ef'; c.fillRect(0, 0, w, h); c.fillStyle = '#17191b'; for (let r = 0; r < 4; r++) for (let q = 0; q < 6; q++) { c.beginPath(); for (let v = 0; v < 5; v++) { const t = (v / 5) * Math.PI * 2; c.lineTo((q + (r % 2) / 2) * 43 + 14 + Math.cos(t) * 10, r * 34 + 12 + Math.sin(t) * 8) } c.fill() } }), foot = new THREE.Mesh(new THREE.SphereGeometry(0.11, 24, 16), new THREE.MeshStandardMaterial({ map: white, roughness: 0.5 }))
-    foot.castShadow = true; this.foot = new Football(foot)
-    this.scene.add(ball, red, cock, foot)
+    foot.castShadow = foot.receiveShadow = true; this.foot = new Football(foot)
+    this.hoop.onNet = (end, point, speed) => this.basketNet?.hit(end, point, speed)
+    this.foot.onNet = (end, point, speed) => this.goalNet?.hit(end, point, speed)
+    this.scene.add(ball, red, cock, foot, this.shotGuide.dots)
     const bat = new THREE.Group(), blade = mesh(new THREE.BoxGeometry(0.108, 0.55, 0.045), 0xd9b98a), grip = mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.3, 10), 0x1f3f8f)
     blade.position.y = -0.52; grip.position.y = -0.1; bat.add(blade, grip); this.batMesh = bat; bat.visible = false
     const racket = () => { const g = new THREE.Group(), rim = mesh(new THREE.TorusGeometry(0.11, 0.006, 8, 28), 0xc02a2a), rod = mesh(new THREE.CylinderGeometry(0.006, 0.01, 0.42, 8), 0x222222), strings = new THREE.Mesh(new THREE.CircleGeometry(0.108, 24), new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, side: THREE.DoubleSide })); rim.position.y = strings.position.y = 0.5; rim.scale.y = strings.scale.y = 1.2; rod.position.y = 0.18; g.add(rim, rod, strings); g.visible = false; this.scene.add(g); return g }
@@ -381,12 +442,14 @@ export class Game {
   }
   /** Staff and students who keep the campus from feeling empty. They earn nothing and block nobody. */
   private async cast() {
-    const add = async (id: string, x: number, z: number, yaw: number, anim: Anim, path?: [number, number][], y = floorAt(x, z), near?: number) => {
+    const add = async (id: string, x: number, z: number, yaw: number, anim: Anim, path?: [number, number][], y = floorAt(x, z), near?: number, hours?: [number, number]) => {
       const p = await this.ready(await this.people.make(id))
       if (this.dead) return
       p.root.position.set(x, y, z); p.root.rotation.y = yaw; p.anim = anim
+      p.onBench = anim === 'sit'
+      if (hours) p.root.visible = false
       this.scene.add(p.root)
-      const n: Npc = { p, path, i: 0, pause: 0, anim, near, yaw, turn: yaw, name: id === 'guard' ? 'the guard' : id === 'cleaner' ? 'the cleaner' : people.find((q) => q.id === id)!.name }
+      const n: Npc = { p, path, i: 0, pause: 0, anim, near, hours, yaw, turn: yaw, name: id === 'guard' ? 'the guard' : id === 'cleaner' ? 'the cleaner' : people.find((q) => q.id === id)!.name }
       this.npcs.push(n)
     }
     await Promise.all([
@@ -396,6 +459,15 @@ export class Game {
       add('dev', 3, -90, 0, 'idle', [[3, -130], [3, -60], [1, -14]]),
       add('priya', -2.2, -62, 0.9, 'talk'), add('kabir', -1.3, -61.2, 0.9 + Math.PI, 'phone'),
       ...benchSeats.slice(0, 2).map(([x, z, r], k) => add(['ananya', 'arjun'][k], x, z, r, 'sit')),
+      // Students coming to class and spending breaks along the Block B drive.
+      add('meera', benchSeats[3][0], benchSeats[3][1] - 0.48, benchSeats[3][2], 'sit', undefined, 0, 42, [8, 19]),
+      add('rahul', 7.6, -61.3, Math.PI / 2, 'idle', undefined, 0, 40, [8, 18]),
+      add('arjun', 2, -66, Math.PI, 'idle', [[2, -71.8], [16.5, -71.8], [2, -71.8], [2, -50]], 0, 48, [7.5, 19]),
+      ...(!this.lite ? [
+        add('ananya', -10.8, -73.1, -Math.PI / 2, 'talk', undefined, 0, 44, [9, 18]),
+        add('dev', -11.7, -73.5, Math.PI / 2.7, 'idle', undefined, 0, 44, [9, 18]),
+        add('sana', 0.5, -83, Math.PI, 'idle', [[0.5, -93], [0.5, -81], [-2, -76], [-2, -57]], 0, 48, [8, 20]),
+      ] : []),
       // Club members at a few stalls, drawn only from nearby
       ...stalls.filter((s) => s.block === HOME.block || SPOKEN.includes(s.club)).map((s, k) => add(['kabir', 'priya', 'dev', 'sana', 'rahul'][k % 5], s.host[0], s.host[1], s.face, k % 2 ? 'talk' : 'present', undefined, 0.03, 32)),
       add('ananya', 35.75, -74.9, Math.PI / 2, 'idle', undefined, 0.045, 32), add('rahul', 39.5, -66.4, Math.PI / 2, 'work', undefined, 0.045, 32),
@@ -507,6 +579,7 @@ export class Game {
     else if (e.sport === 'badminton') this.shuttle.receive(e)
     else if (e.sport === 'football') this.foot.receive(e)
     else if (e.sport === 'basketball') {
+      this.hoop.cancelAttempt()
       if (!e.vx && !e.vy && !e.vz) { this.hoop.ball.held = true; this.heldRemote = performance.now(); this.hoop.ball.p.set(e.x, e.y, e.z); this.mineBall = false }
       else { this.hoop.ball.set(e); this.heldRemote = 0; this.mineBall = false }
     }
@@ -528,7 +601,7 @@ export class Game {
       this.sound.start(); this.keys.add(e.code); this.inputs++; this.press(e.code)
     })
     on(window, 'keyup', (e: KeyboardEvent) => this.keys.delete(e.code))
-    on(window, 'blur', () => { this.keys.clear(); this.mouse.down = false })
+    on(window, 'blur', () => { this.keys.clear(); this.mouse.down = false; this.cancelShot() })
     on(window, 'resize', () => this.resize())
     on(el, 'webglcontextrestored', () => this.day.refresh())
     on(document, 'pointerlockchange', () => this.set({ locked: document.pointerLockElement === el }))
@@ -556,7 +629,7 @@ export class Game {
       if (jump > 300 || (locked && jump > 90 && jump > was * 8 + 40)) return
       if ((this.looked += Math.abs(dx) + Math.abs(dy)) > 80) { this.looked = 0; this.inputs++ }
       if (!this.ui.looked) this.set({ looked: true })
-      this.look.yaw -= dx * 0.0024; this.look.pitch = clamp(this.look.pitch - dy * 0.002, -1.1, 0.75)
+      this.look.yaw -= dx * 0.0024; this.look.pitch = clamp(this.look.pitch - dy * 0.002, -1.1, 1.36)
     })
     on(el, 'wheel', (e: WheelEvent) => { e.preventDefault(); this.look.dist = clamp(this.look.dist + e.deltaY * 0.003, 1.6, 9) })
     on(el, 'contextmenu', (e: Event) => e.preventDefault())
@@ -701,21 +774,36 @@ export class Game {
     this.emote = { anim: id, until: performance.now() + m.ms }
   }
   visit(club: string) { this.club = club; this.open('club') }
-  open(panel: Panel) { if (!panel && (this.ui.panel === 'news' || this.ui.panel === 'people')) this.newsAt = 0; if (panel) document.exitPointerLock?.(); this.keys.clear(); this.set({ panel }) }
+  open(panel: Panel) {
+    if (!panel && (this.ui.panel === 'news' || this.ui.panel === 'people')) this.newsAt = 0
+    if (panel) {
+      this.cancelShot()
+      document.exitPointerLock?.()
+    }
+    this.keys.clear()
+    this.set({ panel })
+  }
   /** The left mouse button, or Space, for whatever the player is doing. */
   private action(down: boolean) {
     if (this.beat) { if (down) this.tap(); return }
     if (this.activity === 'basketball') {
       const h = this.hoop
-      if (down && h.ball.held && this.mineBall) { h.charging = true; h.charge = 0 }
-      else if (!down && h.charging) { this.pass(h.shoot(this.pos, h.target(this.look.yaw, this.pos), this.skill())); this.mineBall = false }
+      if (down && !h.charging && h.ball.held && this.mineBall) {
+        if (Math.abs(this.pos.x - court.x) >= court.w / 2 || Math.abs(this.pos.z - court.z) >= court.l / 2) { h.note = 'Step inside the court'; return }
+        h.charging = true; h.charge = 0
+      } else if (!down && h.charging) {
+        this.pass(h.shoot(this.pos, this.look.yaw, this.skill())); this.mineBall = false
+      }
     } else if (this.activity === 'cricket') {
       if (this.bat.role === 'bat') { if (down) this.bat.hit() }
       else if (down) { this.bat.charging = true; this.bat.charge = 0 }
       else if (this.bat.charging) { this.bat.charging = false; this.pass(this.bat.deliver(12 + this.bat.charge * 11, this.steer())); this.bat.charge = 0 }
     } else if (this.activity === 'football') {
-      if (down) { this.foot.charging = true; this.foot.charge = 0 }
-      else if (this.foot.charging) { this.pass(this.foot.kick(this.pos, this.look.yaw, Math.max(0, this.look.pitch))); this.kicked = 0.25 }
+      if (down) this.foot.beginCharge(this.pos)
+      else if (this.foot.charging) {
+        const shot = this.foot.kick(this.pos, this.look.yaw, this.look.pitch)
+        if (shot) { this.pass(shot); this.kicked = 0.25; this.sound.bounce(2) }
+      }
     } else if (this.activity === 'badminton' && down) this.pass(this.shuttle.hit(this.pos, this.steer(), this.keys.has('KeyS') ? 0.05 : this.keys.has('KeyW') ? 1 : 0.6))
   }
   private skill() { return this.ui.me?.stats.agility ?? 0 }
@@ -737,9 +825,9 @@ export class Game {
       if (me.level < need.level) a.push({ x, z, r: 3, text: `The ${id} opens at level ${need.level}. You are level ${me.level}`, run: () => this.say('Do chores, sport and classes to level up'), blocked: true })
     }
     for (const s of stalls) a.push({ x: s.stand[0], z: s.stand[1], r: 1.7, text: `Visit ${s.name}`, run: () => this.visit(s.club) })
-    a.push({ x: court.x, z: court.z, r: 11, text: 'Play basketball', run: () => this.start('basketball') })
+    if (Math.abs(this.pos.x - court.x) <= court.w / 2 && Math.abs(this.pos.z - court.z) <= court.l / 2) a.push({ x: this.pos.x, z: this.pos.z, r: 1, text: 'Play basketball', run: () => this.start('basketball') })
     a.push({ x: pitch.x, z: pitch.z, r: 13, text: 'Play cricket', run: () => this.start('cricket') })
-    a.push({ x: goal.x, z: goal.spot + 2, r: 9, text: 'Play football', run: () => this.start('football') })
+    for (const g of footballGoals) a.push({ x: g.x, z: this.foot.spot(g) + g.out * 2, r: 9, text: 'Play football', run: () => this.start('football') })
     a.push({ x: shuttleCourt.x, z: shuttleCourt.z, r: 7, text: 'Play badminton', run: () => this.start('badminton') })
     a.push({ x: -37, z: -225.8, r: 5.5, text: 'Order food', run: () => this.open('food') })
     for (const x of [-124, ...(this.opt.practice ? [] : [-120.5]), -117]) a.push({ x, z: -159.9, r: 1.6, text: 'Lift weights', run: () => this.rhythm('weights', new THREE.Vector3(x, 0, -159.9), Math.PI) })
@@ -748,7 +836,7 @@ export class Game {
     for (let q = 0; q < 4; q++) a.push({ x: -96 + q * 1.7, z: -165.8, r: 1.2, text: 'Run on the treadmill', run: () => this.rhythm('treadmill', new THREE.Vector3(-96 + q * 1.7, 0.2, -166.6), Math.PI) })
     for (const z of [-170.2, -174]) for (const x of [-66, -57, -46, -35.5]) a.push({ x, z, r: 2.3, text: 'Study here', run: () => this.rhythm('study', new THREE.Vector3(x + 0.4, PLINTH, z + 0.95), Math.PI) })
     for (const w of ['block-a', 'block-b', 'block-c'] as const) { const r = places.find((p) => p.id === w)!.rect; for (const [z2, dir] of [[r[2] + 0.3, 1], [r[3] - 0.3, -1]]) a.push({ x: 18, z: z2 + dir * (3.6 + 1.55 + 0.79), r: 4.5, text: 'Attend class', run: () => this.rhythm('class', new THREE.Vector3(17.2, 0, z2 + dir * (3.6 + 1.55 + 0.79)), dir > 0 ? Math.PI : 0) }) }
-    for (const [x, z, r] of benchSeats.slice(2)) a.push({ x, z, r: 1.5, text: 'Sit down', run: () => { this.seated = { at: new THREE.Vector3(x, 0, z), yaw: r } } })
+    for (const [x, z, r] of benchSeats.slice(2)) a.push({ x, z, r: 1.5, text: 'Sit down', run: () => { this.seated = { at: new THREE.Vector3(x, 0, z + 0.39), yaw: r } } })
     for (const w of paintWalls) { const nx = Math.sin(w.ry), nz = Math.cos(w.ry); a.push({ x: w.x + nx * 2.4, z: w.z + nz * 2.4, r: 5, text: `Paint on ${w.name}`, run: () => this.startPaint(w.id) }) }
     for (const [x, z, r] of noticeBoards) a.push({ x: x + Math.sin(r) * 1.2, z, r: 2.2, text: 'Read the notice board', run: () => this.open('news') })
     if (this.job) {
@@ -770,10 +858,20 @@ export class Game {
   private start(sport: 'basketball' | 'cricket' | 'badminton' | 'football') {
     if (this.ui.me?.tired) this.say('You are too tired to earn from sport. Eat something or rest first')
     this.activity = sport
-    if (sport === 'basketball') { this.hoop.score = this.hoop.shots = this.hoop.streak = 0; if (!this.hoop.ball.held) { this.hoop.ball.held = true; this.mineBall = true; this.hoop.note = 'Hold the left mouse button, release in the green' } }
+    if (sport === 'basketball') {
+      const h = this.hoop
+      h.cancelAttempt(); h.score = h.shots = h.makes = h.streak = 0
+      h.note = 'Collect the ball'
+      if (!this.heldRemote && !this.human('basketball').length) { h.ball.held = true; this.mineBall = true; h.note = 'Hold the left mouse button, release in green' }
+    }
     if (sport === 'cricket') { const others = this.human('cricket'); this.bat.role = others.some((o) => o.pos.z > pitch.z) ? 'bowl' : 'bat'; this.bat.runs = this.bat.balls = this.bat.wickets = 0; this.stand() }
     if (sport === 'badminton') { const others = this.human('badminton'); this.shuttle.side = others.some((o) => o.pos.z > shuttleCourt.z) ? -1 : 1; this.shuttle.me = this.shuttle.them = 0; this.shuttle.ball.live = false; this.shuttle.note = 'Click to serve'; this.pos.set(shuttleCourt.x, 0, shuttleCourt.z + this.shuttle.side * 3.8); this.look.yaw = this.yaw = this.shuttle.side > 0 ? Math.PI : 0; this.look.pitch = -0.05 }
-    if (sport === 'football') { this.foot.goals = this.foot.shots = 0; this.foot.note = 'Run onto the ball, hold to shoot'; this.pos.set(goal.x, floorAt(goal.x, goal.spot - 2), goal.spot - 2); this.yaw = this.look.yaw = 0; this.look.pitch = 0.02 }
+    if (sport === 'football') {
+      const solo = !this.human('football').length, g = this.foot.start(this.pos.z, solo)
+      const z = this.foot.spot(g) - g.out * 0.78
+      this.pos.set(g.x, floorAt(g.x, z), z); this.vel.set(0, 0, 0)
+      this.yaw = this.look.yaw = g.out > 0 ? 0 : Math.PI; this.look.pitch = 0.035
+    }
     void this.pulse()
   }
   private stand() { this.pos.copy(this.bat.spot()); this.yaw = this.look.yaw = this.bat.role === 'bat' ? Math.PI : 0; this.look.pitch = -0.06 }
@@ -796,8 +894,16 @@ export class Game {
     void this.pulse()
     const b = this.beat
     if (b) { const back = b.activity === 'treadmill' ? 1.4 : b.activity === 'study' ? 0.9 : b.activity === 'class' ? 0 : 1.4; this.pos.set(b.at.x + (b.activity === 'class' ? 2.7 : 0), 0, b.at.z + (b.activity === 'treadmill' || b.activity === 'study' ? back : b.activity === 'class' ? 0 : -back)) ; if (b.activity === 'study') this.pos.y = PLINTH }
-    if (this.activity === 'basketball' && this.mineBall) { this.hoop.ball.held = false; this.mineBall = false; this.hoop.ball.live = true; this.hoop.ball.v.set(0, 1, 0) }
-    this.hoop.charging = this.bat.charging = this.foot.charging = false
+    if (this.activity === 'basketball') {
+      this.hoop.cancelAttempt()
+      if (this.mineBall) {
+        const b = this.hoop.ball
+        const drop: BallMsg = { sport: 'basketball', x: b.p.x, y: b.p.y, z: b.p.z, vx: 0, vy: 1, vz: 0 }
+        b.set(drop); this.pass(drop); this.mineBall = false
+      }
+    }
+    if (this.activity === 'football') this.foot.leave()
+    this.hoop.charging = this.bat.charging = false
     this.beat = undefined; this.activity = null; this.note = ''
     this.set({ sport: null })
   }
@@ -960,6 +1066,10 @@ export class Game {
   /** On-screen controls for phones. */
   stick = { x: 0, y: 0 }
   hold(code: string, down: boolean) { if (this.ui.phase !== 'play') return; this.inputs++; if (code === 'Mouse') return this.action(down); if (down) { this.keys.add(code); this.press(code) } else this.keys.delete(code) }
+  cancelShot() {
+    if (this.hoop) { this.hoop.charging = false; this.hoop.charge = 0 }
+    if (this.foot) { this.foot.charging = false; this.foot.charge = 0 }
+  }
   /** Advances and draws one frame. Tests call this directly. */
   step(dt: number, draw = true) {
     this.frame++
@@ -971,6 +1081,15 @@ export class Game {
     this.settle(dt)
     this.others(dt)
     this.play2(dt)
+    this.basketNet?.update(dt)
+    this.goalNet?.update(dt)
+    if (phase === 'play' && !this.ui.panel && this.activity === 'basketball' && this.hoop.charging) {
+      this.shotGuide.update(this.hoop.previewShot(this.pos, this.look.yaw, this.skill()), this.hoop.ball)
+    } else if (phase === 'play' && !this.ui.panel && this.activity === 'football' && this.foot.charging) {
+      this.shotGuide.update(this.foot.previewShot(this.pos, this.look.yaw, this.look.pitch), this.foot.ball)
+    } else {
+      this.shotGuide.dots.visible = false
+    }
     this.view(dt)
     const focus = phase === 'play' || phase === 'pick' ? (phase === 'play' ? this.pos : new THREE.Vector3(5, 0, -71)) : this.camera.position
     const at = placeAt(this.pos.x, this.pos.z), room = phase === 'play' && this.indoors(at.id)
@@ -989,7 +1108,7 @@ export class Game {
       // One wall every 15 seconds, in turn, in case the news of a drawing got lost
       if (now > this.wallAt) { this.wallAt = now + 15000; const next = paintWalls.map((w) => w.id).sort((a, b) => (this.walled.get(a) ?? 0) - (this.walled.get(b) ?? 0))[0]; void this.fetchWall(next) }
     }
-    if (now > this.uiDue) { this.uiDue = now + 90; this.hud(at.id, at.name, now) }
+    if (now > this.uiDue) { this.uiDue = now + (this.hoop.charging || this.foot.charging ? 33 : 90); this.hud(at.id, at.name, now) }
     if (!draw) return
     if (this.resized) this.size()
     this.crowd()
@@ -998,12 +1117,25 @@ export class Game {
   private frustum = new THREE.Frustum()
   private whole = new THREE.Matrix4()
   private ball = new THREE.Sphere(new THREE.Vector3(), 1.3)
+  private shadowRay = new THREE.Vector3()
   /** Leaves out people the camera can't see. Those close by stay, because their shadows may still show. */
   private crowd() {
     const eye = this.camera.position, sort = (p: Person) => {
       const at = p.root.position, far = at.distanceToSquared(eye)
       this.ball.center.set(at.x, at.y + 0.9, at.z)
-      p.show(far < 144 || this.frustum.intersectsSphere(this.ball), far < QUALITY[this.tier].people ** 2)
+      const shade = far < QUALITY[this.tier].people ** 2
+      let seen = far < 144 || this.frustum.intersectsSphere(this.ball)
+      if (!seen && shade && this.day.sun.intensity > 0.01) {
+        // A character outside the frame can still cast a long shadow into the picture at dawn.
+        const light = this.day.sun
+        const direction = this.shadowRay.subVectors(light.position, light.target.position).normalize()
+        const reach = Math.min(30, 1.8 / Math.max(0.02, direction.y))
+        this.ball.center.addScaledVector(direction, -reach * 0.5)
+        this.ball.radius += reach * 0.5
+        seen = this.frustum.intersectsSphere(this.ball)
+        this.ball.radius = 1.3
+      }
+      p.show(seen, shade)
     }
     for (const n of this.npcs) if (n.p.root.visible) sort(n.p)
     for (const o of this.peers.values()) if (o.person) sort(o.person)
@@ -1063,7 +1195,8 @@ export class Game {
       const g = this.floor ? this.floor * STOREY : floorAt(next.x, next.z)
       if (this.air) { this.vy -= 12 * dt; this.pos.y += this.vy * dt; if (this.pos.y <= g) { this.pos.y = g; this.air = false; this.vy = 0 } }
       else this.pos.y += (g - this.pos.y) * Math.min(1, dt * 14)
-      if (this.activity && this.activity !== 'badminton' && this.activity !== 'cricket') { const f = this.activity === 'football'; if (Math.hypot(this.pos.x - (f ? goal.x : court.x), this.pos.z - (f ? goal.spot : court.z)) > (f ? 28 : 19)) this.leave() }
+      if (this.activity === 'football') { if (!this.foot.onPitch(this.pos.x, this.pos.z, 4)) this.leave() }
+      else if (this.activity && this.activity !== 'badminton' && this.activity !== 'cricket' && Math.hypot(this.pos.x - court.x, this.pos.z - court.z) > 19) this.leave()
     }
     if (this.ride) this.vel.set(0, 0, 0)
     else if (mate) { const p = mate.act ? mate.to : mate.who.root.position; this.yaw += turn(this.yaw, Math.atan2(p.x - this.pos.x, p.z - this.pos.z)) * Math.min(1, dt * 9) }
@@ -1071,11 +1204,13 @@ export class Game {
     else if (this.seated) this.yaw = this.seated.yaw
     else if (this.activity === 'cricket') this.yaw = this.bat.role === 'bat' ? Math.PI + 0.9 : 0
     else if (this.activity === 'badminton') this.yaw += turn(this.yaw, this.shuttle.side > 0 ? Math.PI : 0) * Math.min(1, dt * 10)
-    else if (this.activity === 'basketball' && this.hoop.charging) { const h = this.hoop.target(this.look.yaw, this.pos); this.yaw += turn(this.yaw, Math.atan2(h.x - this.pos.x, h.z - this.pos.z)) * Math.min(1, dt * 14) }
+    else if (this.activity === 'football' && this.foot.charging) this.yaw += turn(this.yaw, this.look.yaw) * Math.min(1, dt * 10)
+    else if (this.activity === 'basketball' && this.hoop.charging) this.yaw += turn(this.yaw, this.look.yaw) * Math.min(1, dt * 14)
     else if (this.vel.lengthSq() > 0.05) this.yaw += turn(this.yaw, Math.atan2(wish.lengthSq() ? wish.x : this.vel.x, wish.lengthSq() ? wish.z : this.vel.z)) * Math.min(1, dt * (this.vel.lengthSq() > 16 ? 6.5 : 9))
     const h = this.hero
     if (!h) return
     h.root.position.copy(this.pos); h.root.rotation.y = this.yaw
+    h.onBench = !!this.seated
     const b = this.beat
     let speed = rode || Math.hypot(this.vel.x, this.vel.z)
     h.anim = 'idle'; h.phase = 0
@@ -1144,8 +1279,9 @@ export class Game {
     // Basketball
     const h = this.hoop
     if (this.heldRemote && performance.now() - this.heldRemote > 1500) { this.heldRemote = 0; h.ball.held = false; h.ball.v.set(0, 0, 0) }
-    const before = h.ball.held
+    const before = h.ball.held, makesBefore = h.makes
     h.update(dt, this.pos, this.yaw, playing && A === 'basketball' && !this.heldRemote, this.mineBall)
+    if (h.makes > makesBefore) this.sound.good()
     if (!before && h.ball.held && !this.heldRemote) this.mineBall = true
     if (this.mineBall && h.ball.held && performance.now() - this.lastBall > 260) this.pass({ sport: 'basketball', x: h.ball.p.x, y: h.ball.p.y, z: h.ball.p.z, vx: 0, vy: 0, vz: 0 })
     // Cricket
@@ -1160,10 +1296,6 @@ export class Game {
         else { this.bowler.root.position.copy(this.bat.spot('bat')); this.bowler.root.rotation.y = Math.PI + 0.9; this.bowler.anim = 'bat'; this.bowler.phase = 0; this.bowler.update(dt) }
       }
     }
-    // Football
-    const team = A === 'football' ? this.human('football') : []
-    this.pass(this.foot.update(dt, this.pos, this.vel, playing && A === 'football', !team.length))
-    if (this.bowler && playing && A === 'football' && !team.length) { const k = this.bowler; k.root.visible = true; k.root.position.copy(this.foot.keeper); k.root.rotation.y = Math.PI; k.anim = this.foot.note === 'Saved' ? 'clap' : 'idle'; const near = this.foot.ball.p.distanceTo(k.root.position) < 4 && this.foot.ball.v.lengthSq() > 9; k.hands.L = k.hands.R = near ? this.foot.ball.p : undefined; k.update(dt, 0); k.hands = {} }
     // Badminton
     const duo = A === 'badminton' ? this.human('badminton') : []
     this.pass(this.shuttle.update(dt, playing && A === 'badminton', duo.length > 0))
@@ -1174,6 +1306,20 @@ export class Game {
       if (show) { const sp = Math.min(4, r.root.position.distanceTo(this.shuttle.rival) / Math.max(dt, 0.001)); r.root.position.copy(this.shuttle.rival); r.root.rotation.y = this.shuttle.side > 0 ? 0 : Math.PI; r.anim = this.shuttle.rivalSwing < 1 ? 'swing' : 'idle'; r.phase = this.shuttle.rivalSwing; r.update(dt, sp > 0.4 ? sp : 0) }
       this.grip(r, this.rivalRacket, show)
     }
+    // The cricket bowler and badminton rival keep one goal each during solo football.
+    const football = playing && A === 'football', soloFootball = football && !this.human('football').length
+    const goalsBefore = this.foot.goals
+    this.pass(this.foot.update(dt, this.pos, this.vel, this.look.yaw, football, soloFootball))
+    if (this.foot.goals > goalsBefore) this.sound.good()
+    if (soloFootball) [this.bowler, this.rival].forEach((person, i) => {
+      if (!person) return
+      const keeper = this.foot.keepers[i], ball = this.foot.ball
+      person.root.visible = true; person.root.position.copy(keeper)
+      person.root.rotation.y = footballGoals[i].out > 0 ? Math.PI : 0
+      person.anim = 'idle'
+      if (ball.p.distanceTo(keeper) < 2.6 && ball.v.lengthSq() > 9) person.hands.L = person.hands.R = ball.p
+      person.update(dt, 0); person.hands = {}
+    })
     // Bounces are the moments a falling ball turns upward
     ;[this.hoop.ball, this.bat.ball].forEach((b, k) => { if (speeds[k] < -1.2 && b.v.y > 0.2 && b.p.distanceTo(this.pos) < 25) this.sound.bounce(-speeds[k] * (k ? 0.5 : 1)) })
     const dir = Math.sign(this.bat.ball.v.z)
@@ -1193,7 +1339,10 @@ export class Game {
   private npc(dt: number) {
     for (const n of this.npcs) {
       const r = n.p.root, far = r.position.distanceToSquared(this.camera.position)
-      r.visible = far < (n.near ?? 130) ** 2
+      // Keep a nearby conversation or seated companion in view across the end of their shift.
+      const onCampus = !n.hours || (this.day.hour >= n.hours[0] && this.day.hour < n.hours[1]) || (r.visible && this.pos.distanceToSquared(r.position) < 100)
+      r.visible = onCampus && far < (n.near ?? 130) ** 2
+      if (!onCampus) continue
       if (!r.visible && !n.path) continue
       let speed = 0
       if (n.act && performance.now() > n.act.until) n.act = undefined
@@ -1205,6 +1354,7 @@ export class Game {
         else { speed = 1.25; n.p.anim = 'idle'; r.position.x += (dx / d) * speed * dt; r.position.z += (dz / d) * speed * dt; r.position.y = floorAt(r.position.x, r.position.z); r.rotation.y += turn(r.rotation.y, Math.atan2(dx, dz)) * Math.min(1, dt * 4) }
       }
       else { n.p.anim = n.anim; r.rotation.y += turn(r.rotation.y, n.yaw) * Math.min(1, dt * 5) }
+      if (!r.visible) continue
       // People glance at a player who comes close
       const look = turn(r.rotation.y, Math.atan2(this.pos.x - r.position.x, this.pos.z - r.position.z))
       n.p.gaze = r.position.distanceToSquared(this.pos) < 20 && Math.abs(look) < 1.5 && !speed ? clamp(look, -1, 1) : 0
@@ -1234,6 +1384,7 @@ export class Game {
       const near = clamp(o.pos.distanceTo(this.camera.position) * 0.034, 0.11, 0.55)
       o.tag.scale.set(near * 5.33, near, 1); o.tag.position.y = 1.92 + near * 0.6
       o.person.anim = p.activity === 'cricket' && p.anim === 'throw' && o.pos.z > pitch.z ? 'bat' : p.anim === 'sweep' ? 'work' : p.anim === 'jump' ? 'idle' : p.anim
+      o.person.onBench = p.anim === 'sit' && !p.activity
       o.person.phase = p.anim === 'lift' ? Math.max(0, Math.sin(o.phase * 2.2)) : 1
       if (p.anim === 'walk' || p.anim === 'run') o.person.anim = 'idle'
       if (pact) o.person.anim = begun ? pact.act! : 'idle'
@@ -1256,14 +1407,17 @@ export class Game {
     this.live.send({ x: r(this.pos.x), y: r(this.pos.y), z: r(this.pos.z), yaw: r(this.yaw), anim, activity: this.activity })
   }
   private sent = ''
+  /** The title overlay owns the tween and releases it on entry or a reduced-motion change. */
+  animateTitleCamera() {
+    return gsap.to(this.titleShot, { travel: 1, duration: 14, ease: 'sine.inOut', repeat: -1, yoyo: true })
+  }
   private view(dt: number) {
     const c = this.camera, phase = this.ui.phase
     if (phase === 'loading' || phase === 'title' || phase === 'removed') {
-      this.title += dt
-      const t = (this.title % 42) / 14, k = Math.floor(t), e = t - k
-      const shots: [number[], number[], number[]][] = [[[-9, 2.2, -34], [-4, 2.6, -48], [12, 6, -84]], [[-66, 1.7, -96], [-60, 5, -84], [10, 9, -72]], [[-24, 2, -112], [-34, 4.2, -118], [-52, 7, -160]]]
-      const [a, b, l] = shots[k]
-      c.position.set(THREE.MathUtils.lerp(a[0], b[0], e), THREE.MathUtils.lerp(a[1], b[1], e), THREE.MathUtils.lerp(a[2], b[2], e)); c.lookAt(l[0], l[1], l[2])
+      const t = this.titleShot.travel
+      const portrait = c.aspect < 1
+      c.position.set(-6.3 - t * 1.4, 3.0 + t * 0.65, -54.8 - t * 6)
+      c.lookAt(13, portrait ? 7.0 : 9.4, (portrait ? -74 : -81) + t * 0.7)
       return
     }
     if (phase === 'pick') { this.hero?.update(dt); const p = c.aspect < 1; c.position.set(p ? -0.6 : 0.9, 1.45, p ? -71.2 : -70.6); c.lookAt(4.2, p ? 0.55 : 0.98, p ? -71 : -71.75); return }
@@ -1283,10 +1437,13 @@ export class Game {
       c.position.set(l.x + 0.55, y + 1.75, l.z + 3); c.lookAt(l.x - 0.05, y + 1.15, l.z - 0.4); this.cam = 2.4
       return
     }
-    const room = this.indoors(placeAt(this.pos.x, this.pos.z).id), y = this.look.yaw, pitchA = this.look.pitch
+    const room = this.indoors(placeAt(this.pos.x, this.pos.z).id), y = this.look.yaw
+    const football = this.activity === 'football', pitchA = this.look.pitch - (football ? 0.15 : 0)
     let dist = room ? Math.min(this.look.dist, 2.5) : this.look.dist, side = 0.42, up = 1.55
     if (this.activity === 'cricket') { dist = 3.1; side = this.bat.role === 'bat' ? 0.55 : 0.5; up = 1.75 }
     if (this.activity === 'badminton') { dist = 4.4; side = 0; up = 2.1 }
+    if (football) { dist += 0.9; side = c.aspect < 1 ? 0.68 : 0.9; up = 1.85 }
+    if (this.activity === 'basketball') { side = 0; up = 2.10 }
     if (this.seated || this.beat?.anim === 'sit') up = 1.15
     // Two people greeting share the middle of a closer view
     const pact = this.meeting?.act ? this.meeting : undefined
@@ -1347,9 +1504,18 @@ export class Game {
   }
   private board(): SportHud | null {
     if (this.beat) { const b = this.beat; return { title: b.title, score: `${b.count}`, note: this.note || 'Watch the marker', help: `${b.help}. Q to stop`, meter: { value: b.value, from: 0.62, to: 0.86, label: b.verb } } }
-    if (this.activity === 'basketball') { const h = this.hoop, z = h.zone(this.pos, h.target(this.look.yaw, this.pos), this.skill()); return { title: 'Basketball', score: `${h.score}`, note: h.note, help: 'Face a hoop, hold left mouse, release in the green. Q to stop', meter: h.charging ? { value: h.charge, from: z.from, to: z.to, label: 'Shot' } : undefined } }
+    if (this.activity === 'basketball') {
+      const h = this.hoop, zone = h.zone(this.pos, h.target(this.look.yaw, this.pos), this.skill())
+      const note = h.charging ? h.aim(this.pos, this.look.yaw) : h.note
+      return { title: 'Basketball', score: `${h.score} pts · ${h.makes}/${h.shots}`, note, help: 'Face either rim. Hold to aim and release in green. Run to the rebound.', meter: h.charging ? { value: h.charge, from: zone.from, to: zone.to, label: 'Release' } : undefined }
+    }
     if (this.activity === 'cricket') { const b = this.bat; return b.role === 'bat' ? { title: 'Batting', score: `${b.runs}/${b.wickets}`, note: b.note, help: 'Click as the ball reaches you. A or D to place the shot. R to bowl, Q to stop' } : { title: 'Bowling', score: '', note: b.note, help: 'Hold left mouse for pace, release to bowl. A or D for line. R to bat, Q to stop', meter: b.charging ? { value: b.charge, from: 0.7, to: 0.95, label: 'Pace' } : undefined } }
-    if (this.activity === 'football') { const f = this.foot; return { title: 'Football', score: `${f.goals}`, note: f.note, help: 'Look where you want to shoot, hold left mouse for power, release. Q to stop', meter: f.charging ? { value: f.charge, from: 0.35, to: 0.75, label: 'Power' } : undefined } }
+    if (this.activity === 'football') {
+      const f = this.foot
+      return { title: 'Football', score: `${f.goals} ${f.goals === 1 ? 'goal' : 'goals'}`, note: f.note,
+        help: 'Run with the ball. Aim with the camera. Tap to pass or hold to shoot. Look up to chip. Q to stop.',
+        meter: f.charging ? { value: f.charge, from: 0.45, to: 0.78, label: 'Power' } : undefined }
+    }
     if (this.activity === 'badminton') { const s = this.shuttle; return { title: 'Badminton', score: `${s.me} : ${s.them}`, note: s.note, help: 'Move under the shuttle and click. A or D to aim, W deep, S short. Q to stop' } }
     return null
   }
@@ -1365,6 +1531,9 @@ export class Game {
     this.stop.forEach((f) => f())
     this.live?.leave()
     this.sound.stop()
+    this.shotGuide.dispose()
+    this.basketNet?.dispose()
+    this.goalNet?.dispose()
     this.renderer.dispose()
     this.renderer.domElement.remove()
     this.listeners.clear()
@@ -1372,7 +1541,7 @@ export class Game {
 }
 
 /** Someone who belongs to the campus. act is a reply to a player, which ends by itself. */
-type Npc = { p: Person; name: string; path?: [number, number][]; i: number; pause: number; anim: Anim; near?: number; yaw: number; turn: number; act?: { anim: Anim; until: number } }
+type Npc = { p: Person; name: string; path?: [number, number][]; i: number; pause: number; anim: Anim; near?: number; hours?: [number, number]; yaw: number; turn: number; act?: { anim: Anim; until: number } }
 let dustMap: THREE.Texture | undefined
 /** Clubs with someone at the stall. A person at every stall would cost too much drawing. */
 const SPOKEN = ['akriti', 'luminous', 'the-lexis', 'innovative']

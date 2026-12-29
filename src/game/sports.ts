@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { court, goal, heightAt, pitch } from './plan'
+import { basketballEnds, basketballEquipment, court, footballField, footballGoals, heightAt, pitch } from './plan'
 
 export type Sport = 'basketball' | 'cricket' | 'badminton' | 'football'
 export type BallMsg = { sport: Sport; x: number; y: number; z: number; vx: number; vy: number; vz: number }
@@ -32,63 +32,180 @@ export class Ball {
 }
 
 // ------------------------------------------------------------------ Basketball
+const { clamp } = THREE.MathUtils
+type ShotVelocity = Pick<BallMsg, 'x' | 'y' | 'z' | 'vx' | 'vy' | 'vz'>
+
 export class Basketball {
+  onNet?: (end: number, point: THREE.Vector3, speed: number) => void
   ball: Ball
-  score = 0; shots = 0; streak = 0
+  score = 0; shots = 0; makes = 0; streak = 0
   charge = 0; charging = false
   note = 'Pick up the ball'
-  private scoredFor = false
   private floor = heightAt(court.x, court.z)
+  hoops = basketballEnds.map((end) => new THREE.Vector3(end.x, this.floor + basketballEquipment.rimHeight, end.z))
   private cool = 0
-  hoops = [-1, 1].map((s) => new THREE.Vector3(court.x, this.floor + 3.05, court.z + s * (court.l / 2 - 1.2) - s * 0.42))
-  constructor(mesh: THREE.Object3D) { this.ball = new Ball(mesh, 0.12, 9.8, 0.72); this.ball.p.set(court.x, this.floor + 0.12, court.z); this.ball.live = true }
+  private attempt: { points: number; rim: boolean; board: boolean; throughBottom: boolean } | null = null
+  private previous = new THREE.Vector3()
+  private normal = new THREE.Vector3()
+
+  constructor(mesh: THREE.Object3D) {
+    this.ball = new Ball(mesh, 0.12, 9.8, 0.72)
+    this.ball.p.set(court.x, this.floor + this.ball.r, court.z)
+    this.ball.live = true
+  }
+
   target(yaw: number, from: THREE.Vector3) {
-    const face = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw))
-    return this.hoops.reduce((a, h) => (h.clone().sub(from).setY(0).normalize().dot(face) > a.clone().sub(from).setY(0).normalize().dot(face) ? h : a))
+    const facing = (h: THREE.Vector3) => Math.cos(yaw - Math.atan2(h.x - from.x, h.z - from.z))
+    return facing(this.hoops[0]) > facing(this.hoops[1]) ? this.hoops[0] : this.hoops[1]
   }
-  /** Where on the meter a release goes in. Longer shots leave less room. */
+
   zone(from: THREE.Vector3, hoop: THREE.Vector3, skill: number) {
-    const d = Math.hypot(hoop.x - from.x, hoop.z - from.z), c = THREE.MathUtils.clamp(0.42 + d * 0.032, 0.42, 0.86), w = THREE.MathUtils.clamp(0.13 - d * 0.005 + skill * 0.0015, 0.045, 0.16)
-    return { from: c - w, to: c + w, d }
+    const d = Math.hypot(hoop.x - from.x, hoop.z - from.z)
+    const center = clamp(0.32 + d * 0.039, 0.34, 0.88)
+    const width = clamp(0.12 - d * 0.005 + skill * 0.0015, 0.048, 0.14)
+    return { from: center - width, to: center + width, d }
   }
-  shoot(from: THREE.Vector3, hoop: THREE.Vector3, skill: number): BallMsg {
-    const z = this.zone(from, hoop, skill), mid = (z.from + z.to) / 2, half = (z.to - z.from) / 2, off = (this.charge - mid) / half
-    const start = new THREE.Vector3(from.x, from.y + 2.15, from.z), dir = hoop.clone().sub(start), flat = Math.hypot(dir.x, dir.z), ang = THREE.MathUtils.degToRad(z.d < 3 ? 64 : 54)
-    let sp = Math.sqrt((9.8 * flat * flat) / (2 * Math.cos(ang) ** 2 * Math.max(0.05, flat * Math.tan(ang) - dir.y)))
-    const miss = Math.max(0, Math.abs(off) - 1)
-    sp *= 1 + Math.sign(off) * Math.min(0.16, miss * 0.035 + (miss ? 0.022 : 0))
-    const turn = Math.atan2(dir.x, dir.z) + (miss ? rnd(0.012 + miss * 0.012) : 0)
-    const v = { x: start.x, y: start.y, z: start.z, vx: Math.sin(turn) * Math.cos(ang) * sp, vy: Math.sin(ang) * sp, vz: Math.cos(turn) * Math.cos(ang) * sp }
-    this.ball.set(v); this.shots++; this.scoredFor = false; this.cool = 0.7
-    this.note = Math.abs(off) <= 1 ? 'Clean release' : off < 0 ? 'Released early' : 'Held too long'
-    this.charge = 0; this.charging = false
+
+  private pointsAt(from: THREE.Vector3, hoop: THREE.Vector3) {
+    const { threePointRadius: arc, cornerOffset: corner } = basketballEquipment
+    const lateral = Math.abs(from.x - hoop.x), towardsCenter = (hoop.z - from.z) * Math.sign(hoop.z - court.z)
+    const alongCorner = towardsCenter < Math.sqrt(arc * arc - corner * corner)
+    const outside = alongCorner ? lateral > corner : Math.hypot(lateral, towardsCenter) > arc
+    return outside ? 3 : 2
+  }
+
+  aim(from: THREE.Vector3, yaw: number) {
+    const hoop = this.target(yaw, from), dx = hoop.x - from.x, dz = hoop.z - from.z
+    const angle = Math.atan2(dx, dz) - yaw, error = Math.atan2(Math.sin(angle), Math.cos(angle))
+    const distance = Math.hypot(dx, dz)
+    const aligned = Math.abs(error) < Math.atan2(0.10, Math.max(0.3, distance))
+    const cue = aligned ? 'On line' : error > 0 ? 'Aim left' : 'Aim right'
+    return `${this.pointsAt(from, hoop)} pt · ${distance.toFixed(1)} m · ${cue}`
+  }
+
+  previewShot(from: THREE.Vector3, yaw: number, skill: number): ShotVelocity {
+    const hoop = this.target(yaw, from), zone = this.zone(from, hoop, skill)
+    const error = (this.charge * 2 - zone.from - zone.to) / (zone.to - zone.from)
+    const excess = Math.max(0, Math.abs(error) - 1)
+    const rangeError = Math.sign(error) * (Math.min(1, Math.abs(error)) * 0.075 + excess * (0.30 + zone.d * 0.05))
+    const s = Math.sin(yaw), c = Math.cos(yaw)
+    const x = from.x + 0.36 * s, y = from.y + 2.00, z = from.z + 0.36 * c
+    const rise = Math.max(0, hoop.y - y) + clamp(0.80 + zone.d * 0.22, 0.8, 4.0)
+    // Time to rise to the apex plus time to fall back down to rim height.
+    const vy = Math.sqrt(2 * this.ball.g * rise)
+    const flight = vy / this.ball.g + Math.sqrt(2 * (rise + y - hoop.y) / this.ball.g)
+    const range = clamp(Math.hypot(hoop.x - x, hoop.z - z) + rangeError, 0.08, 29)
+    return { x, y, z, vx: s * range / flight, vy, vz: c * range / flight }
+  }
+
+  shoot(from: THREE.Vector3, yaw: number, skill: number): BallMsg {
+    const hoop = this.target(yaw, from), zone = this.zone(from, hoop, skill)
+    const v = this.previewShot(from, yaw, skill)
+    this.attempt = { points: this.pointsAt(from, hoop), rim: false, board: false, throughBottom: false }
+    this.note = this.charge < zone.from ? 'Early release' : this.charge > zone.to ? 'Late release' : 'Good release'
+    this.charging = false; this.charge = 0; this.cool = 0.55; this.shots++
+    this.ball.set(v)
     return { sport: 'basketball', ...v }
   }
+
+  cancelAttempt() {
+    this.attempt = null
+    this.charging = false
+    this.charge = 0
+  }
+
   update(dt: number, me: THREE.Vector3, yaw: number, playing: boolean, mine: boolean) {
     const b = this.ball
     this.cool -= dt
-    if (this.charging) this.charge = Math.min(1, this.charge + dt * 0.95)
-    if (b.held && mine) {
-      const s = Math.sin(yaw), c = Math.cos(yaw), up = this.charging ? 1.9 : 0.35 + Math.abs(Math.cos(performance.now() / 175)) * 0.75
-      b.p.set(me.x + s * 0.42 - c * (this.charging ? 0.05 : 0.3), me.y + up, me.z + c * 0.42 + s * (this.charging ? 0.05 : 0.3))
+    if (this.charging) this.charge = Math.min(1, this.charge + dt * 0.8)
+    if (b.held) {
+      if (mine) {
+        const s = Math.sin(yaw), c = Math.cos(yaw)
+        const side = this.charging ? 0.10 : 0.30
+        const up = this.charging ? 1.89 : 0.25 + Math.abs(Math.cos(performance.now() / 175)) * 0.87
+        b.p.set(me.x + s * 0.36 - c * side, me.y + up, me.z + c * 0.36 + s * side)
+      }
       return
     }
-    const y = b.p.y
-    for (let k = 0; k < 2; k++) this.step(dt / 2, y)
-    if (playing && this.cool < 0 && Math.hypot(b.p.x - me.x, b.p.z - me.z) < 1.15 && b.p.y - me.y < 2.1) { b.held = true; this.note = 'Hold the left mouse button, release in the green' }
-    if (Math.abs(b.p.x - court.x) > 13 || Math.abs(b.p.z - court.z) > 19) { b.p.set(court.x, this.floor + 1.5, court.z); b.v.set(0, 0, 0) }
+    if (!b.live) return
+    if (b.v.lengthSq() || b.p.y > this.floor + b.r + 0.001) {
+      // A fast ball must not cross an entire rim tube or backboard between collision checks.
+      const steps = Math.max(1, Math.ceil(dt * 180))
+      for (let i = 0; i < steps; i++) this.step(dt / steps)
+    }
+    const hw = court.w / 2, hl = court.l / 2
+    if (Math.abs(b.p.x - court.x) > hw + 1.8 || Math.abs(b.p.z - court.z) > hl + 1.8) {
+      this.miss('Out of bounds')
+      b.p.set(clamp(b.p.x, court.x - hw + 0.65, court.x + hw - 0.65), this.floor + b.r, clamp(b.p.z, court.z - hl + 0.65, court.z + hl - 0.65))
+      b.v.set(0, 0, 0)
+    }
+    if (playing && this.cool <= 0 && Math.hypot(b.p.x - me.x, b.p.z - me.z) < 1.05 && b.p.y - me.y < 2.05) {
+      this.miss('Rebound')
+      this.note = 'Ball recovered · your shot'
+      b.held = true
+    }
   }
-  private step(dt: number, _y: number) {
-    const b = this.ball, before = b.p.y
+
+  private miss(reason: string) {
+    if (!this.attempt) return
+    this.attempt = null; this.streak = 0; this.note = reason
+  }
+
+  private step(dt: number) {
+    const b = this.ball, prev = this.previous.copy(b.p)
+    const gear = basketballEquipment, contact = b.r + gear.tubeRadius
     b.step(dt, this.floor)
-    this.hoops.forEach((h, k) => {
-      const s = k ? 1 : -1, board = h.z + s * 0.42
-      if (Math.abs(b.p.x - h.x) < 0.95 && b.p.y > this.floor + 2.85 && b.p.y < this.floor + 4 && Math.abs(b.p.z - board) < b.r + 0.03 && Math.sign(b.v.z) === s) { b.v.z *= -0.6; b.p.z = board - s * (b.r + 0.04) }
-      const dx = b.p.x - h.x, dz = b.p.z - h.z, d = Math.hypot(dx, dz) || 1e-4, n = new THREE.Vector3(dx - (dx / d) * 0.23, b.p.y - h.y, dz - (dz / d) * 0.23), l = n.length()
-      if (l < b.r * 0.92) { n.divideScalar(l || 1); const vn = b.v.dot(n); if (vn < 0) b.v.addScaledVector(n, -1.55 * vn); b.p.addScaledVector(n, b.r * 0.92 - l) }
-      if (before > h.y && b.p.y <= h.y && d < 0.2 && b.v.y < 0 && !this.scoredFor) { this.scoredFor = true; this.score += 2; this.streak++; this.note = this.streak > 1 ? `${this.streak} in a row` : 'Basket'; b.v.x *= 0.3; b.v.z *= 0.3 }
-    })
-    if (b.bounces === 1 && !this.scoredFor && this.shots) { this.streak = 0; this.scoredFor = true }
+    if (b.bounces) this.miss('Miss · collect the rebound')
+    for (const [i, h] of this.hoops.entries()) {
+      if (Math.abs(b.p.z - h.z) > 1 || Math.abs(b.p.x - h.x) > gear.boardWidth / 2 + b.r) continue
+      const end = basketballEnds[i]
+      // A sphere against the finite board also catches glancing edge hits.
+      const closestX = clamp(b.p.x, h.x - gear.boardWidth / 2, h.x + gear.boardWidth / 2)
+      const closestY = clamp(b.p.y, this.floor + gear.boardBottom, this.floor + gear.boardBottom + gear.boardHeight)
+      const closestZ = clamp(b.p.z, end.boardZ - gear.boardThickness / 2, end.boardZ + gear.boardThickness / 2)
+      const n = this.normal.set(b.p.x - closestX, b.p.y - closestY, b.p.z - closestZ)
+      const boardDistance = n.length()
+      if (boardDistance < b.r && boardDistance > 0) {
+        n.divideScalar(boardDistance)
+        const speed = b.v.dot(n)
+        if (speed < 0) {
+          b.v.addScaledVector(n, -1.69 * speed)
+          if (this.attempt) { this.attempt.board = true; this.note = 'Off the glass' }
+        }
+        b.p.addScaledVector(n, b.r - boardDistance)
+      }
+
+      const dx = b.p.x - h.x, dz = b.p.z - h.z, radial = Math.hypot(dx, dz)
+      if (radial > gear.rimRadius + contact || Math.abs(b.p.y - h.y) > contact + 0.12) continue
+      // Closest point on the circular rim centreline, then sphere-on-tube response.
+      if (radial > 0) {
+        n.set(dx - gear.rimRadius * dx / radial, b.p.y - h.y, dz - gear.rimRadius * dz / radial)
+        const distance = n.length()
+        if (distance < contact && distance > 0) {
+          n.divideScalar(distance)
+          const speed = b.v.dot(n)
+          if (speed < 0) {
+            b.v.addScaledVector(n, -1.62 * speed)
+            if (this.attempt) { this.attempt.rim = true; this.note = 'Off the rim' }
+          }
+          b.p.addScaledVector(n, contact - distance)
+        }
+      }
+
+      const shot = this.attempt
+      if ((prev.y > h.y) === (b.p.y > h.y) || prev.y === b.p.y) continue
+      const t = (h.y - prev.y) / (b.p.y - prev.y)
+      const crossing = Math.hypot(prev.x + t * (b.p.x - prev.x) - h.x, prev.z + t * (b.p.z - prev.z) - h.z)
+      if (crossing > gear.rimRadius - contact + 0.001) continue
+      if (prev.y > h.y && b.v.y < 0) this.onNet?.(i, b.p, -b.v.y)
+      if (!shot) continue
+      if (prev.y <= h.y) { shot.throughBottom = true; continue }
+      if (shot.throughBottom || b.v.y >= 0) continue
+      this.score += shot.points; this.makes++; this.streak++
+      this.note = `${shot.board ? 'Bank shot' : shot.rim ? 'Rimmed in' : 'Swish'} +${shot.points}`
+      this.attempt = null
+      b.v.x *= 0.72; b.v.z *= 0.72
+    }
   }
 }
 
@@ -231,49 +348,260 @@ export class Badminton {
 }
 
 // ------------------------------------------------------------------ Football
-/** Shots at the north-west goal, with a keeper who drifts across the line. */
+type FootballGoal = typeof footballGoals[number]
+type BallFlight = Omit<BallMsg, 'sport'>
+const LIMIT = THREE.MathUtils.clamp
+
+/** A shared small-sided pitch. +Z points through the north goal. */
 export class Football {
+  onNet?: (end: number, point: THREE.Vector3, speed: number) => void
   ball: Ball
-  goals = 0; shots = 0
-  charge = 0; charging = false
-  note = 'Run onto the ball, hold to shoot'
-  keeper = new THREE.Vector3(goal.x, heightAt(goal.x, goal.z), goal.z - 0.5)
-  private wait = 0
-  private t = 0
-  constructor(mesh: THREE.Object3D) { this.ball = new Ball(mesh, 0.11, 9.8, 0.6, 0.25); this.reset(); }
-  reset() { this.ball.set({ x: goal.x, y: heightAt(goal.x, goal.spot) + 0.11, z: goal.spot, vx: 0, vy: 0, vz: 0 }); this.wait = 0 }
-  near(p: THREE.Vector3) { return Math.hypot(this.ball.p.x - p.x, this.ball.p.z - p.z) < 1.5 && this.ball.p.y - p.y < 1.2 }
-  kick(p: THREE.Vector3, yaw: number, lift: number): BallMsg | undefined {
-    const power = this.charge
-    this.charging = false; this.charge = 0
-    if (!this.near(p)) { this.note = 'Too far from the ball'; return }
-    const sp = 7 + power * 17, up = Math.max(0.04, lift + 0.1 + power * 0.1), b = this.ball
-    this.shots++; this.note = 'Shot'
-    b.set({ x: b.p.x, y: b.p.y, z: b.p.z, vx: Math.sin(yaw) * sp, vy: sp * up, vz: Math.cos(yaw) * sp })
-    return { sport: 'football', x: b.p.x, y: b.p.y, z: b.p.z, vx: b.v.x, vy: b.v.y, vz: b.v.z }
+  goals = 0
+  shots = 0
+  charge = 0
+  charging = false
+  controlled = false
+  note = 'Move onto the ball'
+  keepers = footballGoals.map(g => new THREE.Vector3(g.x, heightAt(g.x, g.z), g.z - g.out * 0.55))
+  private floor = heightAt(footballField.x, footballField.z)
+  private localTouch = false
+  private recover = 0
+  private sinceKick = 0
+  private gait = 0
+  private sendIn = 0
+  private confirmContact = 0
+  private nextBall?: { x: number; z: number; delay: number }
+  private old = new THREE.Vector3()
+  private normal = new THREE.Vector3()
+
+  constructor(mesh: THREE.Object3D) {
+    this.ball = new Ball(mesh, 0.11, 9.8, 0.45, 0.14)
+    this.place(footballGoals[0].x, this.spot(footballGoals[0]))
   }
-  receive(m: Omit<BallMsg, 'sport'>) { this.ball.set(m); this.wait = 0 }
-  update(dt: number, me: THREE.Vector3, vel: THREE.Vector3, playing: boolean, keeper: boolean): BallMsg | undefined {
-    const b = this.ball, p = b.p, z0 = p.z
-    this.t += dt
-    if (this.charging) this.charge = Math.min(1, this.charge + dt * 0.9)
-    this.keeper.x = goal.x + Math.sin(this.t * 1.1) * 0.95
-    b.step(dt)
-    let out: BallMsg | undefined
-    // Running into the ball nudges it along
-    if (playing && !this.charging && vel.lengthSq() > 1 && Math.hypot(p.x - me.x, p.z - me.z) < 0.55 && b.v.lengthSq() < vel.lengthSq() * 1.2) {
-      const s = vel.length() * 1.35
-      b.set({ x: p.x, y: p.y, z: p.z, vx: (vel.x / vel.length()) * s, vy: 0.4, vz: (vel.z / vel.length()) * s })
-      out = { sport: 'football', x: p.x, y: p.y, z: p.z, vx: b.v.x, vy: b.v.y, vz: b.v.z }
+
+  spot(g: FootballGoal) { return g.z - g.out * 10 }
+  closestGoal(z: number) { return z >= footballField.z ? footballGoals[0] : footballGoals[1] }
+  onPitch(x: number, z: number, margin = 0) {
+    return Math.abs(x - footballField.x) <= footballField.w / 2 + margin && Math.abs(z - footballField.z) <= footballField.l / 2 + margin
+  }
+
+  start(z: number, solo: boolean) {
+    this.goals = this.shots = 0
+    this.charging = this.controlled = false
+    this.charge = 0
+    this.note = 'Hold the left mouse button to shoot. Tap for a pass'
+    const goal = this.closestGoal(z)
+    if (solo) this.place(goal.x, this.spot(goal))
+    return goal
+  }
+  leave() { this.charging = this.controlled = this.localTouch = false; this.charge = this.confirmContact = 0 }
+  private place(x: number, z: number) {
+    this.ball.set({ x, y: this.floor + this.ball.r, z, vx: 0, vy: 0, vz: 0 })
+    this.nextBall = undefined
+    this.recover = 0
+    this.leave()
+  }
+  private message(): BallMsg {
+    const { p, v } = this.ball
+    return { sport: 'football', x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z }
+  }
+  near(me: THREE.Vector3) {
+    const { p } = this.ball
+    return !this.nextBall && this.recover <= 0 && Math.hypot(p.x - me.x, p.z - me.z) <= 1.18 && Math.abs(p.y - me.y) < 0.85
+  }
+  beginCharge(me: THREE.Vector3) {
+    if (this.charging) return
+    if (!this.near(me)) { if (!this.nextBall) this.note = 'Move closer to the ball'; return }
+    this.charge = 0
+    this.charging = true
+    this.note = 'Aim and release'
+  }
+  previewShot(me: THREE.Vector3, yaw: number, pitch: number): BallFlight | undefined {
+    if (!this.near(me)) return
+    const power = this.charge, speed = 5.5 + 18.5 * power
+    // Low aim plays along the turf. Lifting the view turns the same kick into a chip.
+    const angle = LIMIT(0.045 + pitch * 0.87 + power * 0.08, 0.018, 0.90)
+    const flat = speed * Math.cos(angle), p = this.ball.p
+    return { x: p.x, y: p.y, z: p.z, vx: Math.sin(yaw) * flat, vy: Math.sin(angle) * speed, vz: Math.cos(yaw) * flat }
+  }
+  kick(me: THREE.Vector3, yaw: number, pitch: number): BallMsg | undefined {
+    const shot = this.previewShot(me, yaw, pitch), pass = this.charge < 0.26
+    this.charge = 0
+    this.controlled = this.charging = false
+    if (!shot) { this.note = 'Move closer to the ball'; return }
+    this.ball.set(shot)
+    this.localTouch = true
+    this.recover = 0.36
+    // A dribble packet can land just before a kick inside the live server's 100 ms window.
+    this.confirmContact = 0.16
+    this.sinceKick = 0
+    this.shots++
+    this.note = pass ? 'Pass' : 'Shot'
+    return this.message()
+  }
+  receive(m: BallFlight) {
+    this.ball.set(m)
+    this.nextBall = undefined
+    this.leave()
+    this.recover = 0.14
+    this.sinceKick = 0
+  }
+
+  private dribble(me: THREE.Vector3, vel: THREE.Vector3, yaw: number, dt: number) {
+    const b = this.ball, speed = Math.hypot(vel.x, vel.z), distance = Math.hypot(b.p.x - me.x, b.p.z - me.z)
+    if (this.controlled && (distance > 1.7 || Math.abs(b.p.y - me.y) > 0.9)) this.controlled = false
+    if (!this.controlled) {
+      if (!this.near(me) || distance > 0.95 || Math.hypot(b.v.x - vel.x, b.v.z - vel.z) > 7) return
+      this.controlled = this.localTouch = true
+      if (!this.charging) this.note = 'At your feet · hold to shoot'
     }
-    const y = p.y - heightAt(goal.x, goal.z)
-    if (!this.wait && keeper && z0 < goal.z - 0.5 && p.z >= goal.z - 0.5 && Math.abs(p.x - this.keeper.x) < 0.5 && y < 1.9) { b.v.z *= -0.4; b.v.x += rnd(2); p.z = goal.z - 0.55; this.wait = 1.6; if (playing) this.note = 'Saved' }
-    else if (!this.wait && z0 < goal.z && p.z >= goal.z) {
-      if (Math.abs(p.x - goal.x) < goal.w / 2 - 0.1 && y < goal.h - 0.1) { if (playing) { this.goals++; this.note = 'Goal' } b.v.multiplyScalar(0.15); this.wait = 1.6 }
-      else { if (playing) this.note = 'Wide'; this.wait = 1 }
+    const heading = speed > 0.5 && !this.charging ? Math.atan2(vel.x, vel.z) : yaw
+    this.gait += speed * dt * 3.4
+    const lead = 0.53 + Math.min(speed / 6, 1) * (0.21 + 0.07 * Math.cos(this.gait))
+    b.v.x = vel.x + (me.x + Math.sin(heading) * lead - b.p.x) * 8
+    b.v.z = vel.z + (me.z + Math.cos(heading) * lead - b.p.z) * 8
+    this.sendIn -= dt
+    if (this.sendIn <= 0 && (b.v.x ** 2 + b.v.z ** 2 > 0.025 || this.sendIn < -0.6)) {
+      this.sendIn = 0.16
+      return this.message()
     }
-    if (this.wait && (this.wait -= dt) <= 0) this.reset()
-    else if (playing && !this.wait && Math.hypot(p.x - goal.x, p.z - goal.spot) > 26) this.reset()
-    return out
+  }
+
+  private moveKeepers(dt: number) {
+    const b = this.ball
+    footballGoals.forEach((g, i) => {
+      const keeper = this.keepers[i], remaining = (g.z - b.p.z) * g.out, speed = b.v.z * g.out
+      let x = g.x + (b.p.x - g.x) * 0.36
+      if (speed > 6 && remaining > 0 && remaining / speed < 0.9 && this.sinceKick > 0.22)
+        x = b.p.x + b.v.x * remaining / speed
+      x = LIMIT(x, g.x - g.w / 2 + 0.42, g.x + g.w / 2 - 0.42)
+      keeper.x += LIMIT(x - keeper.x, -1.85 * dt, 1.85 * dt)
+    })
+  }
+  private frame(x: number, y: number, z: number, radius: number) {
+    const b = this.ball, n = this.normal.set(b.p.x - x, b.p.y - y, b.p.z - z), length = n.length(), contact = b.r + radius
+    if (length >= contact || length < 0.000001) return false
+    n.divideScalar(length)
+    b.p.addScaledVector(n, contact - length)
+    const inward = b.v.dot(n)
+    if (inward >= 0) return false
+    b.v.addScaledVector(n, -1.72 * inward)
+    this.controlled = false
+    this.recover = 0.12
+    return true
+  }
+  private net(g: FootballGoal) {
+    const b = this.ball, r = b.r, depth = (b.p.z - g.z) * g.out, oldDepth = (this.old.z - g.z) * g.out
+    if (Math.max(depth, oldDepth) < 0 || Math.min(depth, oldDepth) > g.depth + r) return
+    const dx = b.p.x - g.x, oldX = this.old.x - g.x, y = b.p.y - this.floor
+    // The model's back slopes inward from its ground anchor to the shallow roof.
+    const slope = (g.depth - g.topDepth) / g.h, scale = Math.hypot(1, slope)
+    const distance = (depth + slope * y - g.depth) / scale
+    const oldDistance = (oldDepth + slope * (this.old.y - this.floor) - g.depth) / scale
+    if (Math.abs(dx) <= g.w / 2 + r && y <= g.h + r) {
+      const side = Math.sign(oldDistance) || -1
+      const n = this.normal.set(0, slope * side / scale, g.out * side / scale)
+      const speed = b.v.dot(n)
+      if (distance * side < r && speed < 0) {
+        this.onNet?.(footballGoals.indexOf(g), b.p, -speed)
+        b.p.addScaledVector(n, r - distance * side)
+        b.v.addScaledVector(n, -1.20 * speed).multiplyScalar(0.65)
+      }
+    }
+    if (depth < 0 || distance > r) return
+    if (y <= g.h + r) {
+      const side = Math.sign(dx) || 1, edge = side * g.w / 2, normal = Math.sign(oldX - edge) || -side
+      if ((dx - edge) * normal < r && b.v.x * normal < 0) {
+        this.onNet?.(footballGoals.indexOf(g), b.p, Math.abs(b.v.x))
+        b.p.x = g.x + edge + normal * r
+        b.v.x *= -0.12; b.v.z *= 0.6
+      }
+    }
+    if (Math.abs(dx) <= g.w / 2 + r) {
+      const normal = this.old.y > this.floor + g.h ? 1 : -1
+      if ((y - g.h) * normal < r && b.v.y * normal < 0) {
+        this.onNet?.(footballGoals.indexOf(g), b.p, Math.abs(b.v.y))
+        b.p.y = this.floor + g.h + normal * r
+        b.v.y *= -0.14
+      }
+    }
+  }
+  private step(dt: number, playing: boolean, keepers: boolean) {
+    const b = this.ball, p = b.p, v = b.v, r = b.r
+    this.old.copy(p)
+    const airborne = p.y > this.floor + r + 0.001 || v.y > 0.04
+    if (airborne) { v.y -= b.g * dt; v.multiplyScalar(Math.exp(-b.drag * dt)) }
+    else {
+      const speed = Math.hypot(v.x, v.z), roll = Math.max(0, speed * Math.exp(-0.55 * dt) - 0.9 * dt)
+      if (speed) { v.x *= roll / speed; v.z *= roll / speed }
+      v.y = 0
+    }
+    p.addScaledVector(v, dt)
+    if (p.y <= this.floor + r) {
+      p.y = this.floor + r
+      if (v.y < -0.65) { v.y *= -b.bounce; v.x *= 0.85; v.z *= 0.85; b.bounces++ } else v.y = 0
+    }
+    b.mesh.rotation.x += (p.z - this.old.z) / r
+    b.mesh.rotation.z -= (p.x - this.old.x) / r
+    const g = this.closestGoal(p.z)
+    if (Math.abs(p.z - g.z) < g.depth + 1) {
+      const dx = p.x - g.x, y = p.y - this.floor, half = g.w / 2 + g.postRadius, bar = this.floor + g.h + g.postRadius
+      const keeper = this.keepers[g.out > 0 ? 0 : 1]
+      if (!this.nextBall && keepers && (this.old.z - keeper.z) * g.out <= 0 && (p.z - keeper.z) * g.out > 0 && Math.abs(p.x - keeper.x) < 0.55 && y < 1.95) {
+        p.z = keeper.z - g.out * r; v.z *= -0.47; v.x += (p.x >= keeper.x ? 1 : -1) * 1.4; v.y = Math.max(0.85, v.y * 0.28)
+        this.controlled = false; this.recover = 0.18
+        if (this.localTouch) this.confirmContact = 0.12
+        if (playing) this.note = 'Saved · rebound in play'
+        return
+      }
+      if (Math.abs(dx) < half + r + g.postRadius) {
+        const post = this.frame(g.x + (dx < 0 ? -half : half), LIMIT(p.y, this.floor, bar), g.z, g.postRadius)
+        const crossbar = this.frame(LIMIT(p.x, g.x - half, g.x + half), bar, g.z, g.postRadius)
+        if ((post || crossbar) && playing) this.note = crossbar ? 'Off the bar' : 'Off the post'
+      }
+      if (!this.nextBall && (this.old.z - g.z) * g.out < r && (p.z - g.z) * g.out >= r) {
+        const fraction = (g.z + g.out * r - this.old.z) / (p.z - this.old.z)
+        const crossingX = THREE.MathUtils.lerp(this.old.x, p.x, fraction), crossingY = THREE.MathUtils.lerp(this.old.y, p.y, fraction)
+        if (Math.abs(crossingX - g.x) <= half - g.postRadius - r && crossingY <= bar - g.postRadius - r) {
+          if (playing) { if (this.localTouch) this.goals++; this.note = this.localTouch ? 'Goal!' : 'Goal for the other player' }
+          this.restart(g.x, this.spot(g), 1.6)
+        } else {
+          if (playing) this.note = crossingY > bar ? 'Over the bar' : 'Wide'
+          this.restart(g.x, this.spot(g), 0.95)
+        }
+      }
+      this.net(g)
+    }
+    if (!this.nextBall && !this.onPitch(p.x, p.z, r)) {
+      const touchline = Math.abs(p.x - footballField.x) > footballField.w / 2
+      const x = touchline ? footballField.x + Math.sign(p.x - footballField.x) * (footballField.w / 2 - 0.75) : g.x
+      const z = touchline ? LIMIT(p.z, footballField.z - footballField.l / 2 + 1, footballField.z + footballField.l / 2 - 1) : this.spot(g)
+      if (playing) this.note = touchline ? 'Out · sideline restart' : 'Goal kick'
+      this.restart(x, z, 0.95)
+    }
+  }
+
+  private restart(x: number, z: number, delay: number) {
+    this.nextBall = { x, z, delay }
+    this.controlled = this.charging = false
+    this.charge = 0
+  }
+  update(dt: number, me: THREE.Vector3, vel: THREE.Vector3, yaw: number, playing: boolean, keepers: boolean): BallMsg | undefined {
+    this.recover -= dt
+    this.sinceKick += dt
+    if (this.charging) this.charge = Math.min(1, this.charge + dt / 1.1)
+    if (keepers && playing) this.moveKeepers(dt)
+    if (this.nextBall && (this.nextBall.delay -= dt) <= 0) {
+      const announce = playing && this.localTouch
+      this.place(this.nextBall.x, this.nextBall.z)
+      return announce ? this.message() : undefined
+    }
+    const touch = playing && !this.nextBall ? this.dribble(me, vel, yaw, dt) : undefined
+    if (this.ball.v.lengthSq() > 0 || this.ball.p.y > this.floor + this.ball.r + 0.001) {
+      const steps = Math.max(1, Math.ceil(dt * Math.max(85, this.ball.v.length() / 0.07)))
+      for (let i = 0; i < steps; i++) this.step(dt / steps, playing, keepers && playing)
+    }
+    if (this.confirmContact > 0 && (this.confirmContact -= dt) <= 0 && this.localTouch) return this.message()
+    return touch
   }
 }

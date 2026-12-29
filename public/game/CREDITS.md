@@ -3,8 +3,12 @@
 Game: the CodeOHolics Community.
 
 - People and movements: Microsoft Rocketbox Avatar Library, copyright (c) Microsoft Corporation, MIT licence. https://github.com/microsoft/Microsoft-Rocketbox
+- Campus palm mesh and embedded texture: Wildfire Games, adapted from 0 A.D. under CC BY-SA 3.0. [Model and texture attribution](props/campus-palm.LICENSE.txt).
 - Trees and bushes: grown with ez-tree by Daniel Greenheck, MIT licence. https://github.com/dgreenheck/ez-tree
+- The small window reflection mask was baked from these tree meshes at their positions along the in-game driveway.
 - Surface textures, plant pot, fan, bin, bench and street lamp: Poly Haven, CC0. https://polyhaven.com
+- Academic block exterior plaster uses [Painted Plaster Wall](https://polyhaven.com/a/painted_plaster_wall) by Amal Kumar, via Poly Haven under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The game uses a lightened diffuse photograph and an OpenGL normal map, converted to WebP. Each tile spans two metres.
+- The basketball hoops and football goals use CC0 models and textures by tevy.dev. [Original assets and campus adaptations](props/sport-equipment.LICENSE.txt).
 - 3D engine: three.js, MIT licence. https://threejs.org
 
 MIT licence text, which applies to the Rocketbox, ez-tree and three.js parts:

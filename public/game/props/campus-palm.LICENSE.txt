@@ -1,0 +1,12 @@
+Campus palm model and texture
+
+Original art from 0 A.D. by Wildfire Games
+https://wildfiregames.com/
+https://github.com/0ad/0ad/blob/master/binaries/data/mods/public/art/meshes/gaia/palm_date_new_1.dae
+https://github.com/0ad/0ad/blob/master/binaries/data/mods/public/art/textures/skins/gaia/palm_date_new_1.png
+https://github.com/0ad/0ad/blob/master/binaries/data/mods/public/art/LICENSE.txt
+
+The original art and campus-palm.glb adaptation are licensed under Creative Commons Attribution-ShareAlike 3.0 Unported.
+https://creativecommons.org/licenses/by-sa/3.0/
+
+The adaptation converts the mesh to glTF, scales and re-anchors it, and embeds the original alpha atlas.

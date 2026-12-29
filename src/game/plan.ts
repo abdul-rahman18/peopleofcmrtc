@@ -26,6 +26,24 @@ export const ground: Rect = [-139, -23, -149, -17]
 export const pitch = { x: -81, z: -83, length: 20.12 }
 export const court = { x: -37, z: -136, w: 15, l: 26 }
 
+// FIBA-size board and rim. Offsets locate the equipment on this shorter campus court.
+export const basketballEquipment = {
+  rimHeight: 3.05, rimRadius: 0.233, tubeRadius: 0.008, rimOffset: 0.42,
+  boardWidth: 1.8, boardBottom: 2.9, boardHeight: 1.05, boardThickness: 0.05,
+  baselineOffset: 1.2, threePointRadius: 6.75, cornerOffset: 6.6,
+}
+export const basketballEnds = ([-1, 1] as const).map((out) => {
+  const boardZ = court.z + out * (court.l / 2 - basketballEquipment.baselineOffset)
+  return { x: court.x, z: boardZ - out * basketballEquipment.rimOffset, boardZ, out }
+})
+
+// Small-sided campus pitch and 3 × 2 m clear futsal openings. out points from the field into the net.
+export const footballField = { x: -49, z: -49, w: 20, l: 50 }
+export const footballGoals = ([1, -1] as const).map((out) => ({
+  x: footballField.x, z: footballField.z + out * footballField.l / 2,
+  w: 3, h: 2, depth: 1.35, topDepth: 0.55, postRadius: 0.04, out,
+}))
+
 // Smaller places come first because the court lies inside the ground.
 export const places: { id: PlaceId; name: string; rect: Rect; level: number }[] = [
   ...wings.map((w) => ({ id: w.id, name: w.name, rect: w.rect, level: 1 })),
@@ -138,5 +156,5 @@ export function liftAt(id: string) {
   const w = wings.find((q) => q.id === id)
   return w ? { x: 30, z: (w.rect[2] + w.rect[3]) / 2 - 9 } : null
 }
-/** Penalty practice at the north-west goal, shooting north. */
-export const goal = { x: -44, z: -24, w: 3.2, h: 2.1, spot: -34 }
+/** The north goal and its practice mark, kept for existing local games. */
+export const goal = { ...footballGoals[0], spot: footballGoals[0].z - 10 }

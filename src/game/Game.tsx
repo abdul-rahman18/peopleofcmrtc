@@ -1,5 +1,6 @@
 'use client'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { gsap } from 'gsap'
 import type { Food, Rank } from './client'
 import { Game, greets, moves, type Options, type Ui } from './engine'
 import ClubStall from './ClubStall'
@@ -12,6 +13,12 @@ import type { Social } from './social'
 import css from './game.module.css'
 
 type Props = Options & { social?: Social; onGame?: (g: Game) => void }
+
+function sportAction(title?: string) {
+  if (title === 'Basketball') return 'Shoot'
+  if (title === 'Football') return 'Kick'
+  return 'Play'
+}
 
 const loading: Ui['phase'] = 'loading'
 const paints = ['#d7263d', '#f46036', '#f7c948', '#2e933c', '#1b98e0', '#3d348b', '#ffffff', '#111111']
@@ -76,21 +83,44 @@ function Overlay({ game, opt, social }: { game: Game; opt: Options; social?: Soc
   }, [ui.phase, enter])
   const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches
 
-  if (ui.phase === 'loading' || ui.phase === 'title')
+  const titleContent = useRef<HTMLDivElement>(null)
+  const entry = useRef<HTMLButtonElement>(null)
+  const showingTitle = ui.phase === 'loading' || ui.phase === 'title'
+  useLayoutEffect(() => {
+    if (!showingTitle || !titleContent.current) return
+    const motion = gsap.matchMedia()
+    motion.add('(prefers-reduced-motion: no-preference)', () => {
+      gsap.timeline({ defaults: { ease: 'power2.out' } })
+        .from('[data-title-line]', { y: 14, opacity: 0, duration: 0.5, stagger: 0.1 })
+        .from('[data-title-detail]', { y: 7, opacity: 0.15, duration: 0.4, stagger: 0.06 }, 0.18)
+    }, titleContent)
+    return () => motion.revert()
+  }, [showingTitle])
+  useLayoutEffect(() => {
+    if (ui.phase !== 'title' || !entry.current) return
+    const motion = gsap.matchMedia()
+    motion.add('(prefers-reduced-motion: no-preference)', () => {
+      game.animateTitleCamera()
+      gsap.from(entry.current, { opacity: 0.35, duration: 0.3, ease: 'power1.out' })
+    })
+    return () => motion.revert()
+  }, [ui.phase, game])
+
+  if (showingTitle)
     return (
       <div className={css.title}>
-        <div>
-          <h1>People of CMRTC</h1>
-          <p>Walk the CMR Technical Campus, play for the leaderboard and meet whoever is there.</p>
+        <div className={css.titleContent} ref={titleContent}>
+          <h1><span className={css.titleLead} data-title-line>People of </span><span className={css.titleName} data-title-line>CMRTC</span></h1>
+          <p className={css.titleDescription} data-title-detail>Walk the CMR Technical Campus, play for the leaderboard and meet whoever is there.</p>
           {ui.phase === 'loading' ? (
             <div className={css.load} role="progressbar" aria-label="Loading the campus" aria-valuenow={Math.round(ui.progress * 100)}>
               <i style={{ width: `${ui.progress * 100}%` }} />
             </div>
           ) : (
-            <button className={css.main} disabled={busy} onClick={enter}>{busy ? 'Opening…' : 'Enter campus'}</button>
+            <button ref={entry} className={css.main} disabled={busy} onClick={enter}>{busy ? 'Opening…' : 'Enter campus'}<span aria-hidden="true">→</span></button>
           )}
           {error && <p className={css.warn}>{error}</p>}
-          <small>A student project by the CodeOHolics Community</small>
+          <small data-title-detail>A student project by the CodeOHolics Community</small>
         </div>
         {signing && <SignIn onDone={enter} />}
       </div>
@@ -110,6 +140,7 @@ function Overlay({ game, opt, social }: { game: Game; opt: Options; social?: Soc
   const me = ui.me
   if (!me) return null
   const s = ui.sport
+  const touchShot = sportAction(s?.title)
   const links = [
     { panel: 'jobs' as const, key: 'J', name: 'Chores', count: 0 },
     { panel: 'news' as const, key: 'N', name: 'Events', count: ui.unread },
@@ -146,14 +177,16 @@ function Overlay({ game, opt, social }: { game: Game; opt: Options; social?: Soc
       {s && (
         <section className={css.sport}>
           <h2>{s.title} {s.score && <b>{s.score}</b>}</h2>
-          <p className={css.note}>{touch ? s.note.replace('the left mouse button', 'Play').replace('Click', 'Tap Play') : s.note}</p>
+          <p className={css.note}>{touch ? s.note.replace(/the left mouse button|left mouse/gi, touchShot).replace('Click', 'Tap ' + touchShot) : s.note}</p>
           {s.meter && (
-            <span className={css.meter}>
+            <span className={css.meter} role="meter" aria-label={s.meter.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(s.meter.value * 100)}>
               <i style={{ left: `${s.meter.from * 100}%`, width: `${(s.meter.to - s.meter.from) * 100}%` }} />
               <u style={{ left: `${Math.min(1, s.meter.value) * 100}%` }} />
             </span>
           )}
-          {!touch && <small>{s.help}</small>}
+          {touch && (s.title === 'Basketball' || s.title === 'Football')
+            ? <small>{s.title === 'Basketball' ? 'Drag to aim. Hold Shoot and release in the green.' : 'Drag to aim. Tap Kick to pass or hold for power.'}</small>
+            : !touch && <small>{s.help}</small>}
         </section>
       )}
       {ui.near && !ui.panel && !ui.paint && <p className={css.near}><kbd>F</kbd> {ui.near}</p>}
@@ -365,14 +398,24 @@ function Touch({ game, ui }: { game: Game; ui: Ui }) {
     move([x / d, y / d])
   }
   const end = () => { game.stick = { x: 0, y: 0 }; move([0, 0]) }
-  const key = (code: string) => ({ onPointerDown: (e: React.PointerEvent) => { e.currentTarget.setPointerCapture(e.pointerId); game.hold(code, true) }, onPointerUp: () => game.hold(code, false), onPointerCancel: () => game.hold(code, false) })
+  const key = (code: string) => ({
+    onPointerDown(e: React.PointerEvent) {
+      e.currentTarget.setPointerCapture(e.pointerId)
+      game.hold(code, true)
+    },
+    onPointerUp: () => game.hold(code, false),
+    onPointerCancel() {
+      if (code === 'Mouse' && (ui.sport?.title === 'Basketball' || ui.sport?.title === 'Football')) game.cancelShot()
+      else game.hold(code, false)
+    },
+  })
   return (
     <div className={css.touch}>
       <div ref={pad} role="application" aria-label="Move" className={css.pad} onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); go(e) }} onPointerMove={(e) => e.buttons && go(e)} onPointerUp={end} onPointerCancel={end}><i style={{ transform: `translate(${at[0] * 75}%, ${at[1] * 75}%)` }} /></div>
       <div className={css.taps}>
         {(ui.sport || ui.prompt?.key === 'Q') && <button {...key('KeyQ')}>Stop</button>}
         {(ui.sport?.title === 'Batting' || ui.sport?.title === 'Bowling') && <button {...key('KeyR')}>{ui.sport.title === 'Batting' ? 'Bowl' : 'Bat'}</button>}
-        {ui.sport && <button {...key('Mouse')}>Play</button>}
+        {ui.sport && <button {...key('Mouse')}>{sportAction(ui.sport.title)}</button>}
         {ui.prompt?.key === 'E' && <button {...key('KeyE')}>Use</button>}
         {ui.near && <button {...key('KeyF')}>Greet</button>}
         {!ui.sport && <button {...key('KeyB')}>Emote</button>}

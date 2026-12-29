@@ -61,6 +61,7 @@ export class Person {
   root = new THREE.Group()
   anim: Anim = 'idle'
   phase = 0
+  onBench = false
   held?: THREE.Object3D
   /** Height of the floor under a point. Set it for people close to the camera, and their feet find steps and slopes. */
   ground?: (x: number, z: number) => number
@@ -92,6 +93,9 @@ export class Person {
   private facing = 0
   private reach = { L: 0, R: 0 }
   private lift = { L: 0, R: 0 }
+  private benchPalm: Grip = { to: new THREE.Vector3(), thumb: new THREE.Vector3(), close: 0.08 }
+  private restingFeet = { L: new THREE.Quaternion(), R: new THREE.Quaternion() }
+  private ankleHeight = { L: 0, R: 0 }
   private flying = false
   private landing = 1
   /** Seconds since the present movement began. */
@@ -111,6 +115,11 @@ export class Person {
     this.blob.rotation.x = -Math.PI / 2; this.blob.position.y = 0.025
     this.root.add(this.blob)
     this.update(0)
+    for (const s of ['L', 'R'] as const) {
+      const foot = this.bones[s + '_Foot']
+      foot.getWorldQuaternion(this.restingFeet[s])
+      this.ankleHeight[s] = foot.getWorldPosition(a).y
+    }
     this.actions.get(this.own('idle'))!.time = Math.random() * 5
   }
   bone(name: string) { return this.bones[name] }
@@ -190,6 +199,23 @@ export class Person {
     this.facing += (this.gaze - this.facing) * ease(6)
     if (Math.abs(this.facing) > 0.02) { this.twist('Neck', this.facing * 0.4); this.twist('Head', this.facing * 0.5) }
     this.act(air)
+    if (this.onBench && this.anim === 'sit') {
+      for (const s of ['L', 'R'] as const) {
+        const side = s === 'L' ? 1 : -1
+        const ankle = this.root.localToWorld(a.set(side * 0.105, this.ankleHeight[s], side > 0 ? 0.35 : 0.29))
+        this.limb(s + '_Thigh', s + '_Calf', s + '_Foot', ankle, bend.set(0, 0.1, 1).applyQuaternion(this.root.quaternion), 1)
+        this.set(this.bones[s + '_Foot'], q2.copy(this.root.quaternion).multiply(this.restingFeet[s]), 1)
+        // Rest each hand on its thigh after adjusting the knees to this bench.
+        const wrist = this.bones[s + '_Thigh'].getWorldPosition(a)
+        wrist.lerp(this.bones[s + '_Calf'].getWorldPosition(b), 0.45)
+        wrist.y += 0.115
+        this.limb(s + '_UpperArm', s + '_Forearm', s + '_Hand', wrist, bend.set(side, -0.5, -0.5).applyQuaternion(this.root.quaternion), 1)
+        const palm = this.benchPalm
+        palm.to.set(-side * 0.10, -0.16, 1).applyQuaternion(this.root.quaternion)
+        palm.thumb.set(-side, 0.14, 0).applyQuaternion(this.root.quaternion)
+        this.hold(s, palm, 1)
+      }
+    }
     if ((this.ground || this.dip > 0.002) && this.anim !== 'sit' && !air) this.stand(dt)
     for (const s of ['L', 'R'] as const) {
       const to = this.hands[s]
