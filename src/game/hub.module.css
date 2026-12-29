@@ -21,3 +21,4 @@
 .email label { flex: 1; min-width: 0; font-size: inherit; font-weight: 400; }
 .email button { margin-bottom: 14px; }
 .section { margin: 22px 0 8px; }
+.links { display: flex; flex-wrap: wrap; gap: 4px 16px; }

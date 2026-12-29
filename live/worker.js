@@ -1,13 +1,14 @@
 // The shared live campus: one room that passes positions, balls and chat between
-// players. It stores nothing. Points, tokens and bans live in Supabase, and
+// players. It stores no play data. Points, tokens and bans live in Supabase, and
 // Supabase confirms who each player is, so this needs no secret key.
 import { DurableObject } from 'cloudflare:workers'
+import { Voice } from './voice.js'
 
 const TICK = 100 // everyone's movement goes out together, ten times a second
 const FULL = 60
 const WAITING = 100 // connections that have not finished signing in
-const SPEED = 12 // metres a second; sprinting is 7.5
-const anims = new Set(['idle', 'walk', 'run', 'jump', 'wave', 'sit', 'lift', 'sweep', 'throw', 'clap', 'cheer', 'dance', 'laugh', 'stretch', 'talk', 'shake', 'five', 'bump', 'namaste'])
+const SPEED = 12 // metres a second; a fast cycle is 7.8
+const anims = new Set(['idle', 'walk', 'run', 'jump', 'wave', 'sit', 'lift', 'sweep', 'throw', 'clap', 'cheer', 'dance', 'laugh', 'stretch', 'talk', 'shake', 'five', 'bump', 'namaste', 'ride'])
 const greets = new Set(['shake', 'five', 'bump', 'dance'])
 const activities = new Set(['cricket', 'football', 'basketball', 'badminton', 'weights', 'treadmill', 'spot', 'study', 'class'])
 const walls = new Set(['wall-gate', 'wall-east', 'wall-court', 'wall-block-a'])
@@ -39,6 +40,7 @@ export class Campus extends DurableObject {
   players = new Map() // id -> player with an open socket
   left = []
   waiting = new Map() // socket -> has it said who it is
+  voice = new Voice(this.players, this.env ?? {}, this.ctx?.storage)
 
   async fetch() {
     const [client, server] = Object.values(new WebSocketPair())
@@ -78,7 +80,7 @@ export class Campus extends DurableObject {
       if (ended || (p && this.players.get(p.id) !== p)) return
       const now = Date.now()
       if (now - start > 1000) [start, count] = [now, 0]
-      if (++count > 20 || typeof data !== 'string' || data.length > 6000) return drop(1008, 'Too many messages')
+      if (++count > 20 || typeof data !== 'string' || data.length > (data.startsWith('{"k":"v"') ? 60000 : 6000)) return drop(1008, 'Too many messages')
       let m
       try {
         m = JSON.parse(data)
@@ -100,9 +102,10 @@ export class Campus extends DurableObject {
           this.remove(old)
           old.ws.close(4002, 'Opened in another tab')
         }
-        p = { ws, id: who.id, name: who.name, character: who.character, token: m.token, checked: now, heard: now, shown: false, dirty: false, state: null, at: 0, arrives: 0, next: {} }
+        p = { ws, id: who.id, name: who.name, character: who.character, admin: who.admin === true, token: m.token, checked: now, heard: now, shown: false, dirty: false, state: null, at: 0, arrives: 0, next: {} }
+        this.voice.joined(p)
         this.players.set(p.id, p)
-        ws.send('{"k":"ready"}')
+        ws.send('{"k":"ready","ride":true}')
         const here = [...this.players.values()].filter((o) => o.shown)
         ws.send(JSON.stringify({ k: 'peers', t: now, join: here.map(card), s: here.map((o) => [o.id, ...o.state]) }))
         this.timer ??= setInterval(() => this.tick(), TICK)
@@ -121,6 +124,7 @@ export class Campus extends DurableObject {
         p.at = now
         p.dirty = true
       } else if (m?.k === 'token' && typeof m.token === 'string') p.token = m.token
+      else if (m?.k === 'v') await this.voice.hear(p, m)
       else if (m?.k === 'e') {
         const event = readEvent(m.event)
         if (!event || now < (p.next[event.type] || 0)) return
@@ -135,6 +139,7 @@ export class Campus extends DurableObject {
   remove(p) {
     if (this.players.get(p.id) !== p) return
     this.players.delete(p.id)
+    this.voice.left(p)
     if (p.shown) this.left.push(p.id)
   }
   send(data) {
@@ -173,6 +178,7 @@ export class Campus extends DurableObject {
         void this.recheck(p)
       }
     }
+    this.voice.tick(now)
     // Someone who reopened the game in another tab left and joined at once: that is just a join.
     const back = new Set(join.map((p) => p.id))
     const left = this.left.filter((id) => !back.has(id))
@@ -187,6 +193,7 @@ export class Campus extends DurableObject {
   // Bans and kicks reach the live campus within a minute.
   async recheck(p) {
     const who = await this.whois(p.token)
+    if (who) p.admin = who.admin === true
     if (who && who.status !== 'active') {
       this.remove(p)
       p.ws.close(4001, 'Removed')

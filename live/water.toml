@@ -1,0 +1,16 @@
+name = "cmrtc-water"
+main = "water.js"
+compatibility_date = "2026-12-01"
+
+[[durable_objects.bindings]]
+name = "WATER"
+class_name = "Water"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Water"]
+
+# Both values are public: the same ones the website uses.
+[vars]
+SUPABASE_URL = "https://sxtpbrmdhkxneyfokxmb.supabase.co"
+SUPABASE_ANON_KEY = "sb_publishable_jXcPDOca_W_a8CdFW_LoFg_j4n8584f"

@@ -5,7 +5,7 @@
 // courts follow the 2026 map recording. Signs, Block D's front and the rooms follow
 // the college's public 360 degree tour. Anything marked GUESS appears in neither.
 export type Rect = [xMin: number, xMax: number, zMin: number, zMax: number]
-export type PlaceId = 'campus' | 'block-a' | 'block-b' | 'block-c' | 'library' | 'gym' | 'canteen' | 'ground' | 'court'
+export type PlaceId = 'auditorium' | 'garden' | 'campus' | 'block-a' | 'block-b' | 'block-c' | 'library' | 'gym' | 'canteen' | 'ground' | 'court'
 
 export const DAY_SECONDS = 900
 export const GROUND_Y = -1.92
@@ -26,6 +26,20 @@ export const ground: Rect = [-139, -23, -149, -17]
 export const pitch = { x: -81, z: -83, length: 20.12 }
 export const court = { x: -37, z: -136, w: 15, l: 26 }
 
+// Remembrance garden at the south end, beyond the drive. A place Vedhrishi asked for, not one in the recording.
+export const garden: Rect = [9, 54, -229, -197]
+/** Name plates: a panel is 5.4 m wide with 4 across and 5 down. Slot 0 is the top left of the long wall. */
+export const MARKS = { panel: 5.4, cols: 4, rows: 5, each: 20, h: 0.44, y: 0.55, panels: 13, count: 260 }
+/** Each wall starts at x, z and runs towards +x or +z. ry is the way it faces. */
+export const markWalls = [{ x: 11, z: -228, ry: 0, panels: 8 }, { x: 54, z: -226, ry: -Math.PI / 2, panels: 5 }]
+export function markAt(slot: number) {
+  const p = Math.floor(slot / MARKS.each), q = slot % MARKS.each, long = p < markWalls[0].panels, w = markWalls[long ? 0 : 1], n = long ? p : p - markWalls[0].panels
+  const col = q % MARKS.cols, y = MARKS.y + (MARKS.rows - 0.5 - Math.floor(q / MARKS.cols)) * MARKS.h, step = (MARKS.panel - 0.2) / MARKS.cols, along = n * MARKS.panel + 0.1 + (col + 0.5) * step
+  return long ? { x: w.x + along, y, z: w.z, ry: w.ry } : { x: w.x, y, z: w.z + along, ry: w.ry }
+}
+
+// The classroom doors off each block's corridor. inward is +1 or -1 along z, towards the middle of the block.
+export const classDoors = wings.flatMap((w, k) => [-1, 1].map((s) => ({ block: w.id, name: `${w.name}, Room ${k * 2 + (s < 0 ? 1 : 2)}`, x: 25.1, z: (w.rect[2] + w.rect[3]) / 2 + s * 8 })))
 // FIBA-size board and rim. Offsets locate the equipment on this shorter campus court.
 export const basketballEquipment = {
   rimHeight: 3.05, rimRadius: 0.233, tubeRadius: 0.008, rimOffset: 0.42,
@@ -48,6 +62,8 @@ export const footballGoals = ([1, -1] as const).map((out) => ({
 export const places: { id: PlaceId; name: string; rect: Rect; level: number }[] = [
   ...wings.map((w) => ({ id: w.id, name: w.name, rect: w.rect, level: 1 })),
   { id: 'library', name: 'Library', rect: library, level: 2 },
+  { id: 'auditorium', name: 'Auditorium', rect: library, level: 3 },
+  { id: 'garden', name: 'Remembrance garden', rect: garden, level: 1 },
   { id: 'gym', name: 'Gym', rect: gym, level: 3 },
   { id: 'canteen', name: 'Canteen', rect: canteen, level: 1 },
   { id: 'court', name: 'Basketball court', rect: [-46, -28, -153, -122], level: 1 },
@@ -56,7 +72,11 @@ export const places: { id: PlaceId; name: string; rect: Rect; level: number }[] 
 ]
 export const inside = (r: Rect, x: number, z: number, pad = 0) =>
   x >= r[0] - pad && x <= r[1] + pad && z >= r[2] - pad && z <= r[3] + pad
-export const placeAt = (x: number, z: number) => places.find((p) => inside(p.rect, x, z)) ?? places[places.length - 1]
+/** Which place a point is in. The auditorium is above the library, so there the height decides. */
+export const placeAt = (x: number, z: number, y = 0) => {
+  const up = inTower(x, z) || (y > hall.y0 && inside(hall.rect, x, z, 0.6))
+  return places.find((p) => (up ? p.id === 'auditorium' : p.id !== 'auditorium' && inside(p.rect, x, z))) ?? places[places.length - 1]
+}
 
 // The ground lies a short flight below the drive. Steep steps line its west and south sides
 // (their height is a GUESS from the recording), and earth banks slope down on the others.
@@ -77,7 +97,39 @@ export const soilAt = (x: number, z: number) => GROUND_Y * depth(x, z, true)
 export const PLINTH = 0.75
 export const frontD = -159
 export const frontK = -158
-export function floorAt(x: number, z: number) {
+
+// The auditorium is above the library, reached by the stairs in Block D's tower. The room follows the
+// college tour: purple walls, a wooden stage and rows that climb away from it. Its place in the building is
+// Vedhrishi's choice. y0 and y1 are the lowest and highest a player can stand in it.
+export const hall = { rect: [-70.2, -24.2, -187.4, -159.6] as Rect, y0: 5.2, y1: 10.5, stage: [-33, -24.2, -184, -163] as Rect }
+export const ROWS = { n: 28, x: -37.2, rise: 0.12, low: 5.64, top: 9, aisles: [[-179.9, -178.5], [-168.5, -167.1]] as const, side: 1.2 }
+export const STAGE = 1
+/** Middle of every seat along a row. */
+export const seatsAt = [[hall.rect[2] + ROWS.side, ROWS.aisles[0][0]], [ROWS.aisles[0][1], ROWS.aisles[1][0]], [ROWS.aisles[1][1], hall.rect[3] - ROWS.side]].flatMap(([a, b]) => {
+  const n = Math.floor((b - a) / 0.56), w = (b - a) / n
+  return Array.from({ length: n }, (_, k) => a + (k + 0.5) * w)
+})
+export const rowAt = (r: number) => ({ x: ROWS.x - r - 0.5, y: ROWS.low + (r + 1) * ROWS.rise })
+export function hallFloor(x: number, z: number) {
+  const [s0, , t0, t1] = hall.stage
+  if (x > s0) { const off = Math.max(t0 - z, z - t1); return ROWS.low + (off <= 0 ? STAGE : Math.max(0, STAGE - Math.ceil(off / 0.3) * 0.2)) }
+  return ROWS.low + Math.min(ROWS.n, Math.max(0, Math.floor(ROWS.x - x) + 1)) * ROWS.rise
+}
+export const tower: Rect = [-78.2, -70.7, -187.7, frontD]
+export const TOWER = { lane: -74.5, foot: -163, flight: 7.8, rest: 1.4, tread: 0.3, step: 9 / 52, head: -180 }
+export const towerDoor = { x: -72.6, w: 2.8 }
+export const inTower = (x: number, z: number) => x > library[0] && x < -70.45 && z > library[2] && z < frontD
+/** Two flights along the outer wall, and a small foyer beside them. */
+export function towerFloor(x: number, z: number) {
+  const t = TOWER, up = t.foot - z
+  if (up <= 0 || (x > t.lane && z > t.head)) return 0
+  const climb = (d: number) => Math.min(26, Math.ceil(d / t.tread)) * t.step
+  return up < t.flight + t.rest ? climb(up) : 4.5 + climb(up - t.flight - t.rest)
+}
+/** Height of the floor. y is where the person is now, which tells the auditorium from the library under it. */
+export function floorAt(x: number, z: number, y = 0) {
+  if (inTower(x, z)) return towerFloor(x, z)
+  if (y > hall.y0 && inside(hall.rect, x, z, 0.6)) return hallFloor(x, z)
   if (x > library[0] && x < library[1] && z > library[2] && z < frontD) return PLINTH
   if (x > -57.5 && x < -44.5 && z >= frontD && z < frontD + 3.2) return PLINTH * Math.min(1, Math.max(0, (frontD + 3.2 - z) / 1.9))
   return heightAt(x, z)
@@ -111,7 +163,7 @@ export const chores = [
   { id: 'pin-notices', points: 6, xp: 6, perDay: 2, name: 'Pin up the notices', where: 'Notice boards on the drive', verb: 'Pin up the notice', pick: 2, near: false, spots: [[-4.2, -9], [7.8, -61]] },
   { id: 'rack-weights', points: 12, xp: 12, perDay: 2, name: 'Put the weights back', where: 'Gym, level 3', verb: 'Rack the weights', pick: 4, near: false, spots: [[-124, -162], [-117, -162], [-111, -161.5], [-106, -162], [-101, -161.5], [-113, -164.5]] },
   { id: 'collect-balls', points: 6, xp: 6, perDay: 2, name: 'Collect the balls', where: 'Around the ground', verb: 'Pick up the ball', pick: 4, near: false, spots: [[-37, -125], [-33, -147], [-46, -28], [-72, -92], [-60, -60], [-90, -74], [-52, -118], [-38, -48]] },
-  { id: 'set-chairs', points: 12, xp: 12, perDay: 2, name: 'Set out the chairs', where: 'Library, for level 3 and up', verb: 'Set out the chair', pick: 4, near: false, spots: [[-48, -162.5], [-43, -163], [-38, -163], [-34, -163]] },
+  { id: 'set-chairs', points: 12, xp: 12, perDay: 2, name: 'Set out the chairs', where: 'Auditorium, level 3', verb: 'Set out the chair', pick: 4, near: false, spots: [[-29, -165], [-29, -182], [-31.5, -170], [-31.5, -177], [-30, -173.5]] },
   { id: 'check-lamps', points: 6, xp: 6, perDay: 2, name: 'Check the lamp posts', where: 'Along the drive', verb: 'Check the lamp', pick: 4, near: false, spots: [[-7, -12], [-7, -34], [-7, -58], [-7, -86], [-7, -112], [-7, -138]] },
 ] as const
 /** The spots for one round: near ones all come from the same block. */
@@ -158,3 +210,5 @@ export function liftAt(id: string) {
 }
 /** The north goal and its practice mark, kept for existing local games. */
 export const goal = { ...footballGoals[0], spot: footballGoals[0].z - 10 }
+/** A leaking tap on the wall beside the shut store-room door in Block C. ry faces the player. Keep it off maps, signs and help: players find it themselves. */
+export const tap: { x: number; y?: number; z: number; ry: number } = { x: 26.4, z: -133.64, ry: 0 }

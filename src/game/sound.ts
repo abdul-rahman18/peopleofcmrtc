@@ -40,7 +40,24 @@ export class Sound {
   good() { this.tone(660, 660, 0.12, 0.12); this.tone(880, 880, 0.2, 0.12, 0.1) }
   clank() { this.tone(1250, 1180, 0.22, 0.08, 0, 'triangle'); this.burst(2600, 0.06, 0.12, 4) }
   ding() { this.tone(880, 880, 0.35, 0.12); this.tone(660, 660, 0.5, 0.1, 0.28) }
+  /** The pause menu: moving to another line, and changing page. */
+  tick() { this.tone(520, 700, 0.05, 0.07, 0, 'triangle') }
+  swoosh() { this.burst(700, 0.22, 0.14, 0.6); this.tone(300, 150, 0.16, 0.09) }
+  bell() { for (const w of [0, 0.13]) { this.tone(2350, 2340, 0.7, 0.07, w); this.tone(3920, 3900, 0.4, 0.035, w) } }
+  ratchet() { this.burst(4200, 0.018, 0.035, 5) }
   spray() { this.burst(5200, 0.09, 0.09, 0.7) }
+  jet() { this.burst(3400 + Math.random() * 900, 0.13, 0.13, 0.6) }
+  splat(near: boolean) { this.burst(1300 + Math.random() * 500, 0.12, near ? 0.4 : 0.14, 0.7) }
+  splash() { this.burst(700, 0.5, 0.6, 0.5); this.burst(2600, 0.35, 0.25, 0.5) }
+  drip(loud: number) { this.tone(900 + Math.random() * 500, 1900, 0.07, 0.12 * loud) }
+  pipes() { this.tone(70, 48, 1.3, 0.4); this.burst(240, 1.4, 0.5, 2); this.burst(5200, 1.1, 0.05, 1) }
+  /** A cracker climbing into the sky. */
+  rocket(loud: number) { this.tone(700, 2100, 1.1, 0.03 * loud); this.burst(3200, 0.9, 0.05 * loud, 0.6) }
+  /** The thump of a cracker opening, and for some a crackle after it. */
+  cracker(loud: number, crackle: boolean) {
+    this.tone(95, 34, 0.7, 0.55 * loud); this.burst(210, 0.75, 0.6 * loud, 0.5); this.burst(900, 0.22, 0.16 * loud, 0.5)
+    if (crackle) for (let k = 0; k < 14; k++) this.tone(1900 + Math.random() * 1700, 700, 0.03, 0.05 * loud, 0.9 + Math.random() * 1.3, 'square')
+  }
   step(speed: number, soft: boolean) { this.burst(soft ? 380 : 900 + Math.random() * 300, soft ? 0.1 : 0.06, Math.min(0.3, 0.07 + speed * 0.028), 0.8) }
   frame(dt: number, indoors: boolean, night: number) {
     if (!this.ctx || !this.on) return

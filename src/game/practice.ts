@@ -1,4 +1,6 @@
-import type { Activity, Art, Character, Chore, Drawing, Food, Mark, Me, Rank, Wall } from './client'
+import type { Activity, Art, Character, Chore, Drawing, Food, Mark, Me, Rank, Seats, Wall } from './client'
+import type { Saved } from './explore'
+import { extras, OWN_LEVEL, styles, tidy, type Cycle, type CycleDesign } from './cycling'
 import { chores, foods, levelFor, placeAt } from './plan'
 
 /** The calls the game makes for saved data. client.ts and the practice version both fit it. */
@@ -10,6 +12,7 @@ export type Backend = {
   completeChore(id: Chore): Promise<Me>
   buyFood(id: Food): Promise<Me>
   leaderboard(): Promise<Rank[]>
+  scoreGoal(): Promise<Me>
   graffiti(wall: Wall, since?: number): Promise<Drawing[]>
   paint(wall: Wall, art: Art): Promise<{ id: string }>
   reportGraffiti(id: string, reason: string): Promise<null>
@@ -17,18 +20,27 @@ export type Backend = {
   marks(): Promise<Mark[]>
   leaveMark(m: { text: string; color: string }): Promise<Mark>
   adminMark(slot: number, keep: boolean): Promise<null>
+  explored(): Promise<Saved>
+  explore(cells: string): Promise<string>
+  find(id: string): Promise<string[]>
+  seats(): Promise<Seats>
+  takeSeat(seat: number): Promise<Seats>
+  cycles(): Promise<Cycle[]>
+  saveCycle(design: CycleDesign): Promise<Cycle[]>
 }
+
+import { GOAL } from './tips'
 
 const KEY = 'cmrtc-campus-practice'
 const WEEK = 7 * 864e5
 export type Player = Me
-type Save = Player & { beatAt: number; day: string; art: Drawing[]; mark?: Mark }
+type Save = Player & { beatAt: number; day: string; art: Drawing[]; mark?: Mark; map?: Saved; seat?: number; cycle?: CycleDesign; goals?: number; goalAt?: number }
 
 /** Browser-only version for trying the game without accounts. Nothing here is protected or shared. */
 export function practice(): Backend {
   const fresh = (): Save => ({
     id: 'you', name: null, character: null, level: 1, xp: 0, points: 0, tokens: 0, energy: 100, stats: { strength: 0, stamina: 0, agility: 0 },
-    choresToday: {}, tired: false, status: 'active', reason: '', admin: false, serverTime: Date.now(), beatAt: 0, day: '', art: [],
+    choresToday: {}, changesLeft: 3, tired: false, status: 'active', reason: '', admin: false, serverTime: Date.now(), beatAt: 0, day: '', art: [],
   })
   let s = fresh()
   try { s = { ...s, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { /* storage is off, play without saving */ }
@@ -44,18 +56,22 @@ export function practice(): Backend {
   }
   const out = (): Me => {
     const day = new Date().toDateString()
-    if (s.day !== day) { s.day = day; s.choresToday = {} }
+    if (s.day !== day) { s.day = day; s.choresToday = {}; s.goals = 0 }
     deal()
     s.level = levelFor(s.xp); s.serverTime = Date.now()
     try { localStorage.setItem(KEY, JSON.stringify(s)) } catch { /* as above */ }
     return { ...s, stats: { ...s.stats }, choresToday: { ...s.choresToday } }
   }
+  // Everyone is a member here, to try the room
+  const taken = (): Seats => ({ member: true, seats: s.seat === undefined ? [] : [{ seat: s.seat, name: s.name ?? 'You', mine: true }] })
+  const parked = (): Cycle[] => (s.cycle ? [{ id: s.id, name: s.name ?? 'You', slot: 0, design: s.cycle, mine: true }] : [])
   return {
     me: async () => out(),
     join: async (name, character) => { s.name = name.slice(0, 24); s.character = character; return out() },
     beat: async ({ x, z, activity, inputs, partners }) => {
       const now = Date.now(), min = s.beatAt ? Math.min(20, (now - s.beatAt) / 1000) / 60 : 0
       s.beatAt = now
+      s.map = { cells: null, finds: [], ...s.map, x, z }
       if (!inputs || !min) return out()
       const place = placeAt(x, z).id, sport = ['cricket', 'football', 'basketball', 'badminton'].includes(activity ?? ''), gym = ['weights', 'treadmill', 'spot'].includes(activity ?? '')
       const tiring = sport || gym, able = !tiring || !s.tired, boost = partners?.length ? 1.5 : 1
@@ -81,6 +97,14 @@ export function practice(): Backend {
       s.tokens -= f.price; s.energy = Math.min(100, s.energy + f.energy); s.tired = !!s.tired && s.energy < 20
       return out()
     },
+    scoreGoal: async () => {
+      out()
+      if (s.tired) throw Error('You are too tired to earn. Eat something at the canteen')
+      if (Date.now() - (s.goalAt ?? 0) < GOAL.wait * 1000) throw Error(`Goal rewards are at least ${GOAL.wait} seconds apart`)
+      if ((s.goals ?? 0) >= GOAL.perDay) throw Error(`You have had all ${GOAL.perDay} goal rewards for today`)
+      s.goals = (s.goals ?? 0) + 1; s.goalAt = Date.now(); s.tokens += GOAL.tokens; s.points += GOAL.points
+      return out()
+    },
     leaderboard: async () => [{ rank: 1, name: s.name ?? 'You', level: levelFor(s.xp), points: Math.floor(s.points), tokens: Math.floor(s.tokens), online: true, me: true }],
     graffiti: async (wall, since = 0) => {
       s.art = s.art.filter((d) => Date.now() - d.painted < WEEK)
@@ -93,7 +117,14 @@ export function practice(): Backend {
       return { id }
     },
     reportGraffiti: async (id) => { s.art = s.art.filter((d) => d.id !== id); out(); return null },
-    setLook: async (looks) => { s.character = looks; return out() },
+    setLook: async (looks) => {
+      const tidy = (c: Character | null) => JSON.stringify(Object.entries(c ?? {}).filter(([, v]) => v && v !== 'none').sort())
+      if (tidy(looks) === tidy(s.character)) return out()
+      const left = s.changesLeft ?? 3
+      if (!left) throw Error('You have used all three character changes')
+      s.character = looks; s.changesLeft = left - 1
+      return out()
+    },
     marks: async () => (s.mark ? [s.mark] : []),
     leaveMark: async ({ text, color }) => {
       if (s.mark) throw Error('You have already left your mark. It stays for good.')
@@ -102,6 +133,23 @@ export function practice(): Backend {
       return s.mark
     },
     adminMark: async () => null,
+    explored: async () => s.map ?? { cells: null, x: null, z: null, finds: [] },
+    explore: async (cells) => { s.map = { x: null, z: null, finds: [], ...s.map, cells }; out(); return cells },
+    find: async (id) => { s.map = { cells: null, x: null, z: null, ...s.map, finds: [...new Set([...(s.map?.finds ?? []), id])] }; out(); return s.map.finds! },
+    seats: async () => taken(),
+    takeSeat: async (seat) => {
+      if (s.seat !== undefined) throw Error('Your name is already on a seat. It stays for good.')
+      s.seat = seat
+      out()
+      return taken()
+    },
+    cycles: async () => parked(),
+    saveCycle: async (design) => {
+      const d = tidy(design), level = levelFor(s.xp), need = Math.max(OWN_LEVEL, styles.find((q) => q.id === d.style)!.level, ...d.extras.map((e) => extras.find((q) => q.id === e)!.level))
+      if (level < need) throw Error(`That opens at level ${need}`)
+      s.cycle = d; out()
+      return parked()
+    },
   }
 }
 export const choreName = (id: string) => chores.find((c) => c.id === id)?.name ?? id

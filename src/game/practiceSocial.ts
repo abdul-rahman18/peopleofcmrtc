@@ -1,5 +1,5 @@
 import { clubs } from './clubs'
-import type { Desk, DeskPost, News, People, Person, Post, Setting, Social, VenueId } from './social'
+import type { Desk, DeskPost, News, People, Person, Post, Profile, Setting, Social, VenueId } from './social'
 
 // Sample content for the practice version, which has no server. Nothing here is a real event,
 // and everything is forgotten when the page reloads.
@@ -122,7 +122,13 @@ const shown = () =>
       (p.state === 'published' || view(p).mine),
   )
 const nobody = () => Promise.reject(Error('Other players need an account. This is the practice version.'))
-let mine = { about: '', department: '', year: '', link: '' }
+let mine: Profile = {
+  about: '',
+  department: '',
+  year: '',
+  link: '',
+  socials: { linkedin: '', instagram: '', github: '', x: '', private: false },
+}
 type Draft = Pick<Post, 'kind' | 'group' | 'title' | 'body' | 'link' | 'starts' | 'ends' | 'capacity'> & {
   place?: VenueId
   setting?: Setting
@@ -251,6 +257,7 @@ export const practiceSocial: Social = {
       department: null,
       year: mine.year,
       link: mine.link,
+      ...mine.socials,
       online: true,
       posts: [],
       friend: 'none',

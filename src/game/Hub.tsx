@@ -3,12 +3,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   dayOf,
   settings,
+  sites,
   social,
   span,
+  username,
   type FriendAction,
   type People,
   type Person,
   type Post,
+  type Site,
   type Social,
 } from './social'
 import Sheet from './Sheet'
@@ -41,6 +44,7 @@ export default function Hub({
     [posts, set] = useState<Post[]>(),
     [at, stamp] = useState(0),
     [canPost, allow] = useState(false),
+    [unsaved, mark] = useState(false),
     [error, fail] = useState('')
   useEffect(() => {
     if (!open) return
@@ -70,7 +74,7 @@ export default function Hub({
   const replace = (p: Post) => set((old) => old?.map((q) => (q.id === p.id ? { ...p, isNew: q.isNew } : q)))
   const fresh = (kind: Post['kind']) => posts?.filter((p) => p.kind === kind && p.isNew).length || 0
   return (
-    <Sheet title="Campus life" onClose={onClose}>
+    <Sheet title={tab === 'people' ? 'People' : 'Notice board'} onClose={onClose} unsaved={unsaved}>
       <div className={hub.tabs} role="tablist">
         {tabs.map(([id, name]) => {
           const n = id === 'people' ? 0 : fresh(id === 'events' ? 'event' : 'notice')
@@ -86,9 +90,13 @@ export default function Hub({
           )
         })}
       </div>
-      {tab === 'people' ? (
-        <Meet api={api} player={player} />
-      ) : (
+      {/* Stays mounted once opened, so looking at another tab keeps a half-written profile. */}
+      {(tab === 'people' || unsaved) && (
+        <div hidden={tab !== 'people'}>
+          <Meet api={api} player={player} onUnsaved={mark} />
+        </div>
+      )}
+      {tab !== 'people' && (
         <>
           {error && <p className={css.warn}>{error}</p>}
           {!posts && !error && <p className={css.quiet}>Loading…</p>}
@@ -107,12 +115,12 @@ export default function Hub({
   )
 }
 
-export function Link({ href }: { href: string }) {
+export function Link({ href, name }: { href: string; name?: string }) {
   // The database only accepts https links. Checked again because this becomes a real link.
   if (!href.startsWith('https://')) return null
   return (
     <a href={href} target="_blank" rel="noreferrer noopener nofollow">
-      {href.replace('https://', '').replace(/\/$/, '')}
+      {name || href.replace('https://', '').replace(/\/$/, '')}
     </a>
   )
 }
@@ -250,7 +258,7 @@ export function Notices({ posts }: { posts: Post[] }) {
   )
 }
 
-function Meet({ api, player }: { api: Social; player?: string }) {
+function Meet({ api, player, onUnsaved }: { api: Social; player?: string; onUnsaved: (unsaved: boolean) => void }) {
   const [data, set] = useState<People>(),
     [search, find] = useState(''),
     [error, fail] = useState(''),
@@ -271,8 +279,12 @@ function Meet({ api, player }: { api: Social; player?: string }) {
     }
   }, [api, search])
   useEffect(() => {
-    const id = setTimeout(load, 250)
-    return () => clearTimeout(id)
+    const id = setTimeout(load, 250),
+      again = setInterval(load, 20000)
+    return () => {
+      clearTimeout(id)
+      clearInterval(again)
+    }
   }, [load])
   const show = useCallback(
     async (id: string) => {
@@ -299,6 +311,8 @@ function Meet({ api, player }: { api: Social; player?: string }) {
       fail((e as Error).message)
     }
   }
+  // Someone here who sent a request is already at the top.
+  const found = data?.found.filter((p) => search.trim() || p.friend !== 'asks') || []
   const row = (p: Person) => (
     <div key={p.id} className={hub.item}>
       <div className={hub.head}>
@@ -318,6 +332,12 @@ function Meet({ api, player }: { api: Social; player?: string }) {
               <button onClick={() => act(p.id, 'remove')}>Decline</button>
             </>
           )}
+          {p.friend === 'none' && !p.hidden && (
+            <button className={css.main} onClick={() => act(p.id, 'add')}>
+              Add friend
+            </button>
+          )}
+          {p.friend === 'asked' && <span className={css.quiet}>Request sent</span>}
           <button onClick={() => show(p.id)}>Profile</button>
         </div>
       </div>
@@ -340,23 +360,22 @@ function Meet({ api, player }: { api: Social; player?: string }) {
             <Mine
               data={data}
               api={api}
+              onUnsaved={onUnsaved}
               done={() => {
                 edit(false)
                 void load()
               }}
             />
           ) : (
-            <button onClick={() => edit(true)}>Edit my profile</button>
+            <div className={css.row}>
+              <button onClick={() => edit(true)}>Edit my profile</button>
+              {!(data.me.linkedin || data.me.instagram || data.me.github || data.me.x || data.me.link) && (
+                <span className={css.quiet}>Add your socials so friends can find you outside the game.</span>
+              )}
+            </div>
           )}
           {data.requests.length > 0 && <h2 className={hub.label}>Friend requests</h2>}
           {data.requests.map(row)}
-          <h2 className={hub.label}>Friends</h2>
-          {!data.friends.length && (
-            <p className={css.quiet}>No friends yet. Search for a name below, or click a player on campus.</p>
-          )}
-          {data.friends.map(row)}
-          {data.asked.length > 0 && <h2 className={hub.label}>Waiting for their answer</h2>}
-          {data.asked.map(row)}
           <h2 className={hub.label}>{search.trim() ? 'Players' : 'On campus now'}</h2>
           <input
             className={css.field}
@@ -366,10 +385,17 @@ function Meet({ api, player }: { api: Social; player?: string }) {
             value={search}
             onChange={(e) => find(e.target.value)}
           />
-          {!data.found.length && (
+          {!found.length && (
             <p className={css.quiet}>{search.trim() ? 'No player has that name.' : 'Nobody else is here right now.'}</p>
           )}
-          {data.found.map(row)}
+          {found.map(row)}
+          <h2 className={hub.label}>Friends</h2>
+          {!data.friends.length && (
+            <p className={css.quiet}>No friends yet. Add someone who is on campus, or search for a name.</p>
+          )}
+          {data.friends.map(row)}
+          {data.asked.length > 0 && <h2 className={hub.label}>Waiting for their answer</h2>}
+          {data.asked.map(row)}
           {data.blocked.length > 0 && <h2 className={hub.label}>Blocked</h2>}
           {data.blocked.map((p) => (
             <div key={p.id} className={css.row}>
@@ -409,7 +435,18 @@ function Card({
       {p.online && <div className={hub.on}>{p.place ? 'Playing now, at ' + p.place : 'Playing now'}</div>}
       <div className={hub.item} style={{ border: 0, padding: '8px 0' }}>
         {p.about && <p>{p.about}</p>}
-        {p.link && <Link href={p.link} />}
+        <div className={hub.links}>
+          {(Object.keys(sites) as Site[]).map(
+            (s) =>
+              p[s] && (
+                <Link key={s} href={sites[s].at + p[s]} name={sites[s].name + (s === 'linkedin' ? '' : ' @' + p[s])} />
+              ),
+          )}
+          {p.link && <Link href={p.link} />}
+        </div>
+        {p.private && p.friend !== 'friends' && (
+          <p className={css.quiet}>{p.name} shows their socials to friends only.</p>
+        )}
       </div>
       <div className={hub.actions}>
         {p.friend === 'none' && !p.hidden && (
@@ -453,28 +490,61 @@ function Card({
     </div>
   )
 }
-function Mine({ data, api, done }: { data: People; api: Social; done: () => void }) {
+function Mine({
+  data,
+  api,
+  done,
+  onUnsaved,
+}: {
+  data: People
+  api: Social
+  done: () => void
+  onUnsaved: (unsaved: boolean) => void
+}) {
   const [p, set] = useState({
       about: data.me.about,
       department: data.me.group || '',
       year: data.me.year,
       link: data.me.link,
+      linkedin: data.me.linkedin,
+      instagram: data.me.instagram,
+      github: data.me.github,
+      x: data.me.x,
+      private: data.me.private,
     }),
+    [first] = useState(p),
     [error, fail] = useState('')
+  const unsaved = JSON.stringify(p) !== JSON.stringify(first)
+  useEffect(() => {
+    onUnsaved(unsaved)
+    return () => onUnsaved(false)
+  }, [unsaved, onUnsaved])
   return (
     <form
       className={hub.form}
       onSubmit={async (e) => {
         e.preventDefault()
         try {
-          await api.profile(p)
+          await api.profile({
+            about: p.about,
+            department: p.department,
+            year: p.year,
+            link: p.link,
+            socials: {
+              linkedin: username('linkedin', p.linkedin),
+              instagram: username('instagram', p.instagram),
+              github: username('github', p.github),
+              x: username('x', p.x),
+              private: p.private,
+            },
+          })
           done()
         } catch (err) {
           fail((err as Error).message)
         }
       }}
     >
-      <p className={css.quiet}>Every player can see this.</p>
+      <p className={css.quiet}>Every player can see this. All of it is optional.</p>
       <label>
         About you
         <input
@@ -510,16 +580,37 @@ function Mine({ data, api, done }: { data: People; api: Social; done: () => void
           </select>
         </label>
       </div>
-      <label>
-        A link, such as LinkedIn or Instagram
-        <input
-          className={css.field}
-          type="url"
-          maxLength={300}
-          placeholder="https://"
-          value={p.link}
-          onChange={(e) => set({ ...p, link: e.target.value })}
-        />
+      <div className={hub.two}>
+        {(Object.keys(sites) as Site[]).map((s) => (
+          <label key={s}>
+            {sites[s].name}
+            <input
+              className={css.field}
+              maxLength={200}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="Username or link"
+              value={p[s]}
+              onChange={(e) => set({ ...p, [s]: e.target.value })}
+            />
+          </label>
+        ))}
+        <label>
+          Website
+          <input
+            className={css.field}
+            type="url"
+            maxLength={300}
+            placeholder="https://"
+            value={p.link}
+            onChange={(e) => set({ ...p, link: e.target.value })}
+          />
+        </label>
+      </div>
+      <label className={css.row} style={{ marginBottom: 12, flexWrap: 'nowrap' }}>
+        <input type="checkbox" checked={p.private} onChange={(e) => set({ ...p, private: e.target.checked })} />
+        Show my socials and website to friends only
       </label>
       {error && <p className={css.warn}>{error}</p>}
       <div className={css.row}>

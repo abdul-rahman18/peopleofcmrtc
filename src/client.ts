@@ -4,6 +4,8 @@ import type { Command } from './model'
 import { createClient } from '@supabase/supabase-js'
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL,
   key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+/** Why a sign-in failed, as Supabase names it. */
+export let trouble = ''
 /** How this page was opened: back from a sign-in that worked, from one that didn't, or neither. */
 export const arrival = arrive()
 export const cloud = url && key ? createClient(url, key) : null
@@ -18,6 +20,7 @@ export function tidyAddress() {
     hash = new URLSearchParams(here.hash.slice(1)),
     keys = ['error', 'error_code', 'error_description']
   if (!keys.some((k) => here.searchParams.has(k) || hash.has(k))) return false
+  trouble ||= hash.get('error_code') ?? here.searchParams.get('error_code') ?? ''
   for (const k of [...keys, 'sb']) {
     here.searchParams.delete(k)
     hash.delete(k)

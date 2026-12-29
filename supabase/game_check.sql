@@ -180,8 +180,15 @@ begin
  perform pg_temp.act(2);
  update game.picks set chores='{sweep-corridor,check-lamps}',done='{}',campus_day=floor(extract(epoch from clock_timestamp())/900) where player=auth.uid();
 
- -- Clothes
- perform pg_temp.want(public.game_look('{"model":"meera","top":"#FF0000","bottom":"red;","x":1}')->'character'='{"model":"meera","top":"#ff0000"}','clothes keep only plain colours');
+ -- Clothes, and three changes
+ perform pg_temp.want(public.game_look('{"model":"meera","top":"#FF0000","bottom":"red;","x":1,"cap":"none","glasses":"sun","bag":"bomb","hair":"#00ff00"}')->'character'='{"model":"meera","top":"#ff0000","glasses":"sun","hair":"#00ff00"}','only known looks and plain colours are kept');
+ v:=public.game_me();
+ perform pg_temp.want(public.game_look(v->'character')->'changesLeft'=v->'changesLeft','saving the same look costs nothing');
+ update game.players set looks_changed=0 where id=auth.uid();
+ for i in 1..3 loop v:=public.game_look(jsonb_build_object('model','meera','top','#00000'||i));end loop;
+ perform pg_temp.want((v->>'changesLeft')::int=0,'three changes are allowed');
+ perform pg_temp.fails($q$select public.game_look('{"model":"sana"}')$q$,'You have used all three%');
+ perform pg_temp.fails(format('select public.game_join(%L,''{"model":"sana"}'')',v->>'name'),'You have used all three%');
 
  -- Remembrance board
  perform pg_temp.want(public.game_leave_mark(E'  Batch\n of   2027 ','#FFAA00') @> '{"slot":0,"text":"Batch of 2027","color":"#ffaa00","mine":true,"model":"meera"}','a mark is saved');
@@ -191,6 +198,8 @@ begin
  perform pg_temp.fails(format('select public.game_leave_mark(%L,''#ffaa00'')',repeat('a',61)),'Write 1 to 60%');
  perform pg_temp.fails($q$select public.game_leave_mark('hi','red')$q$,'Choose a colour');
  perform pg_temp.fails($q$select public.game_leave_mark('F u c k','#ffaa00')$q$,'Keep it kind%');
+ perform pg_temp.fails($q$select public.game_leave_mark('chutiya gandu','#ffaa00')$q$,'Keep it kind%');
+ perform pg_temp.fails(format('select public.game_leave_mark(%L,''#ffaa00'')',chr(12644)||chr(10240)),'Write %');
  perform pg_temp.fails($q$select public.game_admin_mark(0,false)$q$,'Admins only');
  perform pg_temp.want((public.game_leave_mark('Hello','#112233')->>'slot')::int=1 and jsonb_array_length(public.game_marks())=2,'each player gets the next place');
  insert into game.admins values('00000000-0000-4000-8000-000000000004');perform pg_temp.act(4);
@@ -200,6 +209,9 @@ begin
  perform pg_temp.act(2);perform pg_temp.fails($q$select public.game_leave_mark('again','#ffaa00')$q$,'You have already left%');
  perform pg_temp.act(4);perform public.game_admin_mark(0,true);
  delete from game.admins where id=auth.uid();delete from game.admin_log;delete from game.marks;
+ insert into game.marks(slot,player,text,color) values(259,'00000000-0000-4000-8000-000000000002','last plate','#112233');
+ perform pg_temp.act(4);perform pg_temp.fails($q$select public.game_leave_mark('one more','#112233')$q$,'The garden wall is full');
+ delete from game.marks;
  perform pg_temp.act(2);
 
  -- Instant jumps
@@ -289,8 +301,29 @@ begin
  perform pg_temp.act(3);
  perform pg_temp.fails($q$select public.game_admin_erase('00000000-0000-4000-8000-000000000005','Wrong')$q$,'Type the name%');
  insert into game.admin_log(admin,action,target) values(auth.uid(),'ban','Checker Dee Kumar'),(auth.uid(),'new event','Checker Dee');
+ -- The opened map, the last spot and secrets
+ perform pg_temp.act(2);
+ perform pg_temp.want(public.game_explored()->'cells'='null' and public.game_explored()->'finds'='[]','nobody starts with an open map');
+ perform public.game_explore(rpad('11',2112,'0'));
+ perform pg_temp.want(public.game_explore(lpad('1',2112,'0'))#>>'{}'='11'||lpad('1',2110,'0'),'the map only ever opens');
+ perform public.game_explore(repeat('0',2112));
+ perform pg_temp.want(public.game_explored()->>'cells'='11'||lpad('1',2110,'0'),'an empty map closes nothing');
+ for i in 1..4 loop perform pg_temp.fails(format('select public.game_explore(%L)',(array['1',repeat('1',2113),repeat('x',2112),null])[i]),'Invalid map');end loop;
+ update game.players set x=0,z=-5,seen=clock_timestamp(),arrives=clock_timestamp() where id=auth.uid();
+ perform pg_temp.fails($q$select public.game_find('pump-room')$q$,'There is nothing here');
+ update game.players set x=26,z=-131,seen=clock_timestamp()-interval '2 minutes' where id=auth.uid();
+ perform pg_temp.fails($q$select public.game_find('pump-room')$q$,'You are not there yet');
+ update game.players set seen=clock_timestamp() where id=auth.uid();
+ perform pg_temp.fails($q$select public.game_find('other')$q$,'There is nothing here');
+ perform public.game_find('pump-room');
+ perform pg_temp.want(public.game_find('pump-room')='["pump-room"]' and public.game_explored()->'finds'='["pump-room"]' and (public.game_explored()->>'x')::numeric=26,'a secret is found once, beside it, and kept with the last spot');
+ perform pg_temp.act(5);
+ perform public.game_explore(repeat('1',2112));
+ perform pg_temp.want(public.game_explored()->'finds'='[]' and (select e.cells::text from game.explored e where e.player='00000000-0000-4000-8000-000000000002')<>repeat('1',2112),'maps and secrets belong to one player');
+ perform pg_temp.act(3);
  perform public.game_admin_erase('00000000-0000-4000-8000-000000000005','Checker Dee');
  perform pg_temp.want(not exists(select 1 from auth.users where id='00000000-0000-4000-8000-000000000005') and not exists(select 1 from game.players where name='Checker Dee')
+ and not exists(select 1 from game.explored e where e.player='00000000-0000-4000-8000-000000000005')
  and (select array_agg(l.action||' '||l.target order by l.id) from game.admin_log l where l.target||l.reason ~ 'Checker D')=array['ban Checker Dee Kumar','new event Checker Dee'],'the owner can erase a player for good, and only their rows');
  perform pg_temp.act(5);
  perform pg_temp.fails('select public.game_me()','Sign in first');

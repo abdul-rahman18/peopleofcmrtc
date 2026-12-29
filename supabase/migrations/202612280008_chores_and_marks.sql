@@ -132,11 +132,14 @@ begin
  where boss or m.player=p.id or (not m.hidden and u.status<>'banned')),'[]');
 end $$;
 create function public.game_leave_mark(text text,color text) returns jsonb language plpgsql security definer set search_path='' as $$
-declare p game.players:=game.playing(); m game.marks; label text:=btrim(regexp_replace(coalesce(game_leave_mark.text,''),'[[:cntrl:][:space:]\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]+',' ','g'));
+declare p game.players:=game.playing(); m game.marks; label text:=btrim(regexp_replace(coalesce(game_leave_mark.text,''),'[[:cntrl:][:space:]\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad\u034f\u115f\u1160\u2800\u3164\uffa0]+',' ','g'));
 begin
  if length(label) not between 1 and 60 then raise exception 'Write 1 to 60 letters';end if;
+ if label !~ '[[:alnum:]]' then raise exception 'Write at least one letter or number';end if;
  if (game_leave_mark.color ~ '^#[0-9a-fA-F]{6}$') is not true then raise exception 'Choose a colour';end if;
- if regexp_replace(lower(label),'[^a-z]','','g') ~ '(fuck|asshole|dickhead|shithead|cunt|pornstar|madar?chod|behen?chod|bhenchod|bhosdi)' then raise exception 'Keep it kind. Everyone will see this for good.';end if;
+ if regexp_replace(lower(label),'[^a-z]','','g') ~ '(fuck|asshole|dickhead|shithead|cunt|pornstar|madar?chod|behen?chod|bhenchod|bhosdi)'
+ or regexp_split_to_array(lower(label),'[^a-z]+') && array['chutiya','chutya','chutia','gandu','gaandu','sex','sexy','porn','cock','penis','boobs','ass','shit','slut','whore','rape','bitch','bitches','bastard','randi','lavda','lauda','lawda','lund','modda','dengey','lanja','puku','kutta','kamina','harami','bsdk']
+ then raise exception 'Keep it kind. Everyone will see this for good.';end if;
  -- One at a time, so two players never get the same place.
  perform pg_advisory_xact_lock(hashtext('game.marks'));
  if exists(select 1 from game.marks o where o.player=p.id) then raise exception 'You have already left your mark. It stays for good.';end if;
@@ -146,9 +149,9 @@ end $$;
 create function public.game_admin_mark(slot int,keep boolean) returns void language plpgsql security definer set search_path='' as $$
 declare who uuid:=game.admin();
 begin
- update game.marks m set hidden=not game_admin_mark.keep where m.slot=game_admin_mark.slot;
+ update game.marks m set hidden=not coalesce(game_admin_mark.keep,true) where m.slot=game_admin_mark.slot;
  if not found then raise exception 'That mark is gone';end if;
- insert into game.admin_log(admin,action,target) values(who,case when keep then 'keep mark' else 'hide mark' end,'place '||(game_admin_mark.slot+1));
+ insert into game.admin_log(admin,action,target) values(who,case when coalesce(keep,true) then 'keep mark' else 'hide mark' end,'place '||(game_admin_mark.slot+1));
 end $$;
 
 alter table game.picks enable row level security;

@@ -13,6 +13,10 @@ export function hourAt(serverMs: number) {
   const t = ((serverMs / 1000) % DAY_SECONDS) / DAY_SECONDS
   return t < 0.68 ? 5.5 + (t / 0.68) * 13.5 : (19 + ((t - 0.68) / 0.32) * 10.5) % 24
 }
+/** Midnight as a share of the campus day. */
+export const MIDNIGHT = 0.68 + (0.32 * 5) / 10.5
+/** 0 while the lamps are off and 1 while they burn: on at 6 PM, off again just before 6 AM. */
+export const lampsAt = (hour: number) => (hour >= 12 ? step(hour, 18, 18.1) : 1 - step(hour, 5.8, 6))
 export const clockText = (h: number) => {
   const m = Math.floor((h % 1) * 60), q = Math.floor(h)
   return `${q % 12 || 12}:${String(m - (m % 5)).padStart(2, '0')} ${q < 12 ? 'AM' : 'PM'}`
@@ -142,7 +146,7 @@ export class DayNight {
     const hour = (this.hour = hourOverride ?? hourAt(serverMs)), up = sunAt(hour, this.dir).y
     // A full moon opposite the sun gives the game a continuous, repeatable lunar arc.
     this.moonDir.copy(this.dir).negate()
-    const day = step(up, -0.2, 0.14), night = (this.night = 1 - step(up, -0.28, 0)), warm = step(up, -0.12, 0.02) * (1 - step(up, 0.08, 0.36))
+    const day = step(up, -0.2, 0.14), night = (this.night = 1 - step(up, -0.28, 0)), lamps = lampsAt(hour), warm = step(up, -0.12, 0.02) * (1 - step(up, 0.08, 0.36))
     const dusk = step(up, -0.3, -0.04) * (1 - step(up, 0.05, 0.26))
     this.inside += ((indoors ? 1 : 0) - this.inside) * Math.min(1, dt * 3)
     const skySun = this.sky.material.uniforms.sunPosition.value as THREE.Vector3
@@ -152,9 +156,9 @@ export class DayNight {
     // Reuse one shadow map. Both sources fade to zero at the horizon before the hand-off.
     const moonlit = up < 0
     this.lightDir.copy(moonlit ? this.moonDir : this.dir)
-    this.sun.color.setHex(0xb5caff)
+    this.sun.color.setHex(0x9db8ff)
     if (!moonlit) this.sun.color.setRGB(1, mix(0.97, 0.62, warm), mix(0.92, 0.34, warm))
-    this.sun.intensity = moonlit ? 1.35 * step(-up, 0.008, 0.22) : 5.15 * step(up, 0.008, 0.22)
+    this.sun.intensity = moonlit ? 1.7 * step(-up, 0.008, 0.22) : 5.15 * step(up, 0.008, 0.22)
     // Snap in the shadow camera's right/up plane, where one unit here is one texture pixel.
     const texel = 2 * this.shadowSpan / this.sun.shadow.mapSize.x
     this.shadowRight.set(this.lightDir.z, 0, -this.lightDir.x).normalize()
@@ -164,16 +168,16 @@ export class DayNight {
     target.addScaledVector(this.shadowRight, Math.round(x / texel) * texel - x)
     target.addScaledVector(this.shadowUp, Math.round(y / texel) * texel - y)
     this.sun.position.copy(target).addScaledVector(this.lightDir, 210)
-    this.fill.intensity = mix(0.55, mix(0.30, 0.16, this.inside), day) + dusk * 1.5
+    this.fill.intensity = mix(0.85, mix(0.30, 0.16, this.inside), day) + dusk * 1.5
     this.fill.color.setRGB(mix(mix(0.3, 0.95, day), 1, dusk * 0.8), mix(mix(0.4, 0.96, day), 0.78, dusk * 0.8), 1 - dusk * 0.3)
     this.scene.environmentIntensity = mix(mix(1.5, 0.62, day), mix(0.4, 0.55, day), this.inside)
     const fog = this.scene.fog as THREE.FogExp2
     fog.color.setRGB(mix(0.012, mix(0.6, 0.78, warm), day), mix(0.018, mix(0.72, 0.62, warm), day), mix(0.035, mix(0.85, 0.52, warm), day))
     this.renderer.toneMappingExposure = mix(mix(1.05, 0.70, day) * (1 - 0.13 * step(up, 0.5, 0.8)) + 0.2 * (1 - step(up, 0.2, 0.42)) * day, mix(0.8, 0.66, day), this.inside)
-    this.mats.litglass.emissiveIntensity = night * 1.5
-    this.mats.lamp.emissiveIntensity = 0.6 + night * 4
+    this.mats.litglass.emissiveIntensity = lamps * 1.5
+    this.mats.lamp.emissiveIntensity = 0.6 + lamps * 4
     if (Math.abs(hour - this.lastEnv) > (this.dir.y < 0.3 ? 0.12 : 0.3) || !this.target) this.bake(hour, day, night)
-    this.light(focus, night)
+    this.light(focus, lamps)
   }
   /** Draws the sky's light again, for example after the browser lost the graphics card for a moment. */
   refresh() { this.target = undefined; this.lastEnv = -99 }
@@ -195,7 +199,7 @@ export class DayNight {
   /** Hands the few real lights to whichever lamps are nearest. */
   private light(f: THREE.Vector3, night: number) {
     if (!this.points.length) return
-    const near = this.lamps.filter((l) => l.always || night > 0.05).map((l) => ({ l, d: (l.x - f.x) ** 2 + (l.z - f.z) ** 2 })).sort((a, b) => a.d - b.d).slice(0, this.points.length)
+    const near = this.lamps.filter((l) => l.always || night > 0.05).map((l) => ({ l, d: (l.x - f.x) ** 2 + (l.z - f.z) ** 2 + (Math.abs(l.y - f.y - 3) > 5.5 ? 2500 : 0) })).sort((a, b) => a.d - b.d).slice(0, this.points.length)
     this.points.forEach((p, k) => {
       const n = near[k]
       if (!n || n.d > 1600) { p.intensity = 0; return }

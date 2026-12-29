@@ -23,3 +23,4 @@
 .panel button:disabled, .page button:disabled { opacity: .5; cursor: default; }
 .panel .field, .page .field { box-sizing: border-box; width: 100%; min-height: 40px; margin: 6px 0 12px; padding: 8px 10px; border: 1px solid rgb(255 255 255 / 30%); border-radius: 6px; background: #0e1412; color: inherit; font: inherit; }
 .art { width: 180px; aspect-ratio: 2; border-radius: 4px; background: #d8d2c4; }
+.panel button.link { min-height: 32px; padding: 0; border: 0; text-align: left; white-space: normal; text-decoration: underline; text-decoration-color: rgb(255 255 255 / 35%); text-underline-offset: 3px; }

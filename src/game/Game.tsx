@@ -4,13 +4,23 @@ import { gsap } from 'gsap'
 import type { Food, Rank } from './client'
 import { Game, greets, moves, type Options, type Ui } from './engine'
 import ClubStall from './ClubStall'
+import CyclePanel from './CyclePanel'
 import Hub from './Hub'
 import Leaderboard from './Leaderboard'
-import { chores, court, edge, foods, ground, library, gym, canteen, hostel, people, pitch, wings } from './plan'
+import { chores, foods, library, gym, canteen, people, wings } from './plan'
+import Pause from './Pause'
+import { Chart, WORLD } from './chart'
+import LevelUp, { Tips } from './LevelUp'
 import SignIn from './SignIn'
+import Water from './Water'
+import LinkedIn from './LinkedIn'
+import MarkForm from './MarkForm'
+import Wardrobe from './Wardrobe'
 import { arrival, tidyAddress } from '../client'
 import type { Social } from './social'
+import { MicButton, VoicePanel } from './VoicePanel'
 import css from './game.module.css'
+import level from './levelup.module.css'
 
 type Props = Options & { social?: Social; onGame?: (g: Game) => void }
 
@@ -56,16 +66,20 @@ export default function GameView({ social, onGame, ...opt }: Props) {
 function Overlay({ game, opt, social }: { game: Game; opt: Options; social?: Social }) {
   const ui = useSyncExternalStore(game.subscribe, () => game.ui, () => game.ui)
   const [signing, sign] = useState(false)
+  const [linking, link] = useState<{ playing: boolean }>()
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
   const close = useCallback(() => game.open(null), [game])
+  const person = useCallback((id: string) => game.showPeople(id), [game])
   const load = useCallback((): Promise<Rank[]> => opt.backend.leaderboard(), [opt.backend])
   const enter = useCallback(async () => {
     wait(true)
     fail('')
     try {
-      game.begin(await opt.backend.me())
+      const me = await opt.backend.me()
       sign(false)
+      if (me.linkedin === 'needed') link({ playing: !!me.name })
+      else game.begin(me)
     } catch (e) {
       if ((e as Error).message === 'Sign in first') sign(true)
       else fail((e as Error).message)
@@ -81,6 +95,10 @@ function Overlay({ game, opt, social }: { game: Game; opt: Options; social?: Soc
     tidyAddress()
     enter()
   }, [ui.phase, enter])
+  // LinkedIn can become required while someone is playing
+  useEffect(() => {
+    if (ui.me?.linkedin === 'needed') link({ playing: !!ui.me.name })
+  }, [ui.me?.linkedin, ui.me?.name])
   const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches
 
   const titleContent = useRef<HTMLDivElement>(null)
@@ -123,12 +141,14 @@ function Overlay({ game, opt, social }: { game: Game; opt: Options; social?: Soc
           <small data-title-detail>A student project by the CodeOHolics Community</small>
         </div>
         {signing && <SignIn onDone={enter} />}
+        {linking && <LinkedIn {...linking} />}
       </div>
     )
   if (ui.phase === 'pick') return <Picker game={game} ui={ui} />
   if (ui.phase === 'removed')
     return (
       <div className={css.center}>
+        {linking && <LinkedIn {...linking} />}
         <div className={css.card}>
           <h2>{ui.me?.status === 'pending' ? 'Waiting for an admin' : ui.me?.status === 'banned' ? 'You can no longer play here' : 'An admin removed you for now'}</h2>
           <p>{ui.me?.reason || (ui.me?.status === 'pending' ? 'An admin has to let you in. This page opens by itself once they do.' : 'Ask an admin if you think this is a mistake.')}</p>
@@ -139,15 +159,20 @@ function Overlay({ game, opt, social }: { game: Game; opt: Options; social?: Soc
     )
   const me = ui.me
   if (!me) return null
-  const s = ui.sport
-  const touchShot = sportAction(s?.title)
+  const s = ui.sport, touchShot = sportAction(s?.title), water = game.water && <Water water={game.water} open={ui.panel === 'water'} close={close} touch={touch} locked={ui.locked} stick={game.stick} />
+  if (ui.panel === null && game.water?.on) return <>{water}<p className={css.toast} role="status">{ui.toast}</p></>
   const links = [
     { panel: 'jobs' as const, key: 'J', name: 'Chores', count: 0 },
-    { panel: 'news' as const, key: 'N', name: 'Events', count: ui.unread },
+    { panel: 'news' as const, key: 'N', name: 'Notice board', count: ui.unread },
+    { panel: 'people' as const, key: 'P', name: 'People', count: ui.asks },
     { panel: 'board' as const, key: 'Tab', name: 'Leaderboard', count: 0 },
+    { panel: 'look' as const, key: 'L', name: 'Look', count: 0 },
     ...(ui.practice ? [] : [{ panel: 'chat' as const, key: 'T', name: 'Chat', count: 0 }]),
+    ...(game.voice?.ui.ready ? [{ panel: 'voice' as const, key: 'K', name: 'Voice', count: 0 }] : []),
     { panel: 'help' as const, key: 'H', name: 'Help', count: 0 },
   ]
+  // Opens beside the game, so the admin keeps playing
+  const admin = me.admin && !ui.practice && <a href="/play/admin" target="_blank" rel="noreferrer">Admin</a>
   return (
     <>
       {!ui.paint && (
@@ -165,11 +190,12 @@ function Overlay({ game, opt, social }: { game: Game; opt: Options; social?: Soc
             <span className={css.where}><b>{ui.place}</b> {ui.clock}</span>
           </section>
           {!s && <p className={css.corner}>
-            {ui.practice ? 'Practice, saved only in this browser' : `${ui.players} on campus`} · {ui.fps} fps
+            {ui.practice ? 'Practice, saved only in this browser' : <button onClick={() => game.showPeople()}>{ui.players} on campus</button>} · {ui.fps} fps
           </p>}
           {ui.live && !s && <p className={css.live}>On now at {ui.live.place}: <b>{ui.live.title}</b></p>}
           <nav className={css.menu}>
-            {touch ? <button onClick={() => game.open('menu')}>Menu{ui.unread > 0 && <span className={css.badge}>{ui.unread}</span>}</button> : links.map((l) => <button key={l.panel} onClick={() => game.open(l.panel)}><kbd>{l.key}</kbd> {l.name}{l.count > 0 && <span className={css.badge}>{l.count}</span>}</button>)}
+            {touch ? <button onClick={() => game.open('pause')}>Menu{ui.unread + ui.asks > 0 && <span className={css.badge}>{ui.unread + ui.asks}</span>}</button> : links.map((l) => <button key={l.panel} onClick={() => (l.panel === 'people' ? game.showPeople() : game.open(l.panel))}><kbd>{l.key}</kbd> {l.name}{l.count > 0 && <span className={css.badge}>{l.count}</span>}</button>)}
+            {!touch && admin}
           </nav>
           {ui.job && <p className={css.job}>{ui.job.name} <b>{ui.job.done} of {ui.job.total}</b></p>}
         </>
@@ -196,19 +222,25 @@ function Overlay({ game, opt, social }: { game: Game; opt: Options; social?: Soc
           {ui.prompt.hold > 0 && <i style={{ width: `${ui.prompt.hold * 100}%` }} />}
         </p>
       )}
+      {water}
       <p className={css.toast} role="status">{ui.toast}</p>
       {!ui.locked && !ui.looked && !ui.panel && !ui.paint && !touch && <p className={css.click}>Click the campus to look around with the mouse</p>}
       {(ui.chat.length > 0 || ui.panel === 'chat') && !ui.practice && <Chat game={game} ui={ui} />}
       {ui.paint && <Paint game={game} ui={ui} />}
       {touch && !ui.panel && !ui.paint && <Touch game={game} ui={ui} />}
-      <Leaderboard open={ui.panel === 'board'} onClose={close} load={load} />
+      <Leaderboard open={ui.panel === 'board'} onClose={close} load={load} onPerson={ui.practice ? undefined : person} />
       <Hub open={ui.panel === 'news' || ui.panel === 'people'} onClose={close} tab={ui.panel === 'people' ? 'people' : 'events'} player={ui.panel === 'people' ? game.met : undefined} api={social} />
       {ui.panel === 'club' && game.club && social && <ClubStall club={game.club} client={social} onClose={close} />}
-      {ui.panel === 'menu' && (
-        <Panel title="Menu" close={close}>
-          <div className={css.moves}>{links.map((l) => <button key={l.panel} onClick={() => game.open(l.panel)}>{l.name}{l.count > 0 && <span className={css.badge}>{l.count}</span>}</button>)}</div>
+      {game.voice && !ui.paint && ui.panel !== 'pause' && <MicButton game={game} voice={game.voice} />}
+      {ui.panel === 'voice' && (
+        <Panel title="Voice" close={close}>
+          {game.voice ? <VoicePanel game={game} voice={game.voice} /> : <p>Voice works on the live campus.</p>}
         </Panel>
       )}
+      {ui.panel === 'pause' && <Pause game={game} ui={ui} links={links} touch={touch} signOut={opt.signOut} />}
+      {ui.entering && <div className={css.arrive} role="status"><b>{ui.entering}</b></div>}
+      {ui.panel === 'look' && <Wardrobe game={game} ui={ui} />}
+      {ui.panel === 'mark' && <MarkForm game={game} ui={ui} close={close} />}
       {ui.panel === 'lift' && (
         <Panel title="Choose a floor" close={close}>
           <div className={css.floors}>{[4, 3, 2, 1, 0].map((f) => <button key={f} disabled={f === game.level()} onClick={() => game.goTo(f)}><b>{f || 'G'}</b> {f ? `Floor ${f}` : 'Ground floor'}{f === game.level() ? ', you are here' : ''}</button>)}</div>
@@ -224,10 +256,12 @@ function Overlay({ game, opt, social }: { game: Game; opt: Options; social?: Soc
           <div className={css.moves}>
             {greets.map((g) => <button key={g.id} onClick={() => game.greet(g.id)}>{g.name}</button>)}
             {(['wave', 'talk', 'laugh', 'clap'] as const).map((id) => <button key={id} onClick={() => game.greet(id)}>{id[0].toUpperCase() + id.slice(1)}</button>)}
-            {!game.beside.npc && <button onClick={() => { game.met = game.beside!.id; game.open('people') }}>See profile</button>}
+            {!game.beside.npc && <button onClick={() => game.showPeople(game.beside!.id)}>See profile</button>}
           </div>
         </Panel>
       )}
+      {ui.panel === 'seat' && <Seat game={game} name={me.name ?? ''} close={close} />}
+      {ui.panel === 'cycle' && <CyclePanel riding={game.riding} level={me.level} onClose={close} />}
       {ui.panel === 'food' && <Menu game={game} ui={ui} close={close} />}
       {ui.panel === 'jobs' && (
         <Panel title="Chores" close={close}>
@@ -245,15 +279,22 @@ function Overlay({ game, opt, social }: { game: Game; opt: Options; social?: Soc
           {me.chores && <p>These are picked for you. New ones come every campus day, or as soon as you finish all of them.</p>}
         </Panel>
       )}
-      {ui.panel === 'help' && (
-        <Panel title="How to play" close={close}>
+      <Tips game={game} ui={ui} touch={touch} />
+      {(ui.panel === 'help' || ui.panel === 'level') && (
+        <Panel title={ui.panel === 'help' ? 'How to play' : 'How to level up'} close={close}>
+          <div className={level.tabs} role="tablist" aria-label="Help">
+            {([['help', 'Controls'], ['level', 'Level up']] as const).map(([id, name]) => <button key={id} role="tab" aria-selected={ui.panel === id} onClick={() => game.open(id)}>{name}</button>)}
+          </div>
+          {ui.panel === 'level' ? <LevelUp me={me} onChores={() => game.open('jobs')} /> : <>
           <ul className={css.keys}>
-            {(touch ? [['Left circle', 'Move, push further to run'], ['Drag', 'Look around'], ['Use', 'Start what is beside you'], ['Greet', 'Greet someone beside you'], ['Emote', 'Wave, clap, dance'], ['Stop', 'End a sport or stand up']] : [['W A S D', 'Move'], ['Shift', 'Sprint'], ['C', 'Walk slowly'], ['Space', 'Jump'], ['Mouse', 'Look, click to play a shot'], ['E', 'Use or start'], ['Q', 'Stop or stand up'], ['F', 'Greet someone beside you'], ['B', 'Emotes, or press 1 to 6'], ['J', 'Chores'], ['Tab', 'Leaderboard'], ['N', 'Events and notices'], ['M', 'Sound'], ...(ui.practice ? [] : [['T', 'Chat']]), ['H', 'This help']]).map(([k, t]) => <li key={k}><kbd>{k}</kbd> {t}</li>)}
+            {(touch ? [['Left circle', 'Move, push further to run'], ['Drag', 'Look around'], ['Use', 'Start what is beside you'], ['Greet', 'Greet someone beside you'], ['Emote', 'Wave, clap, dance'], ['Stop', 'End a sport, stand up or get off a cycle']] : [['W A S D', 'Move'], ['Shift', 'Sprint'], ['C', 'Walk slowly'], ['Space', 'Jump'], ['Mouse', 'Look, click to play a shot'], ['E', 'Use or start'], ['Q', 'Stop, stand up or get off'], ['Space', 'Ring the bell on a cycle'], ['F', 'Greet someone beside you'], ['B', 'Emotes, or press 1 to 6'], ['J', 'Chores'], ['Esc', 'Menu, map, save and leave'], ['Tab', 'Leaderboard'], ['N', 'Notice board'], ['P', 'People'], ['M', 'Sound'], ...(ui.practice ? [] : [['T', 'Chat'], ['V', 'Mic on or off'], ['K', 'Voice, teams and muting']]), ['U', 'How to level up'], ['H', 'This help']]).map(([k, t]) => <li key={k + t}><kbd>{k}</kbd> {t}</li>)}
           </ul>
           <p>Time on campus earns points. Cricket, football, basketball and badminton pay 5 tokens a minute, which buy food in the canteen. Food restores energy.</p>
-          <p>The library opens at level 2 and the gym at level 3. Blocks A, B and C have club stalls in their courtyards, and stairs and a lift to the upper floors. A campus day lasts 15 minutes.</p>
-          {me.admin && <p><a href="/play/admin">Open the admin page</a></p>}
-          <span className={css.ends}><button className={css.main} onClick={close}>Start walking</button>{opt.signOut && <button onClick={() => void opt.signOut!().then(() => location.reload())}>Sign out</button>}</span>
+          <p>Anyone can ride a cycle from the stand by the gate. From level 2 you can design your own in the workshop beside it, and a place in the stand is kept for you.</p>
+          <p>Press L to change your look, three times in all. The wall of remembrance at the south end takes one name plate from you, for good. The library opens at level 2. The gym and the auditorium above the library open at level 3. Blocks A, B and C have club stalls in their courtyards, and stairs and a lift to the upper floors. The CodeOHolics members room is behind the stage in Block B. A campus day lasts 15 minutes.</p>
+          </>}
+          {ui.panel === 'help' && me.admin && <p><a href="/play/admin">Open the admin page</a></p>}
+          <span className={css.ends}><button className={css.main} onClick={close}>Start walking</button>{ui.panel === 'help' && opt.signOut && <button onClick={() => void opt.signOut!().then(() => location.reload())}>Sign out</button>}</span>
         </Panel>
       )}
     </>
@@ -297,12 +338,23 @@ function Picker({ game, ui }: { game: Game; ui: Ui }) {
         ))}
       </div>
       <label>
-        {ui.practice ? 'Your name' : 'Your real name. Other players see it, and you can’t change it later.'}
-        <input value={name} onChange={(e) => set(e.target.value)} minLength={2} maxLength={60} pattern="[A-Za-z][A-Za-z .'’\-]+" title="English letters only, without numbers" required autoComplete="name" />
+        {ui.practice ? 'Your name' : ui.me?.linkedin === 'done' ? 'Your name, from LinkedIn' : ui.me?.linkedin === 'unnamed' ? 'Your real name in English letters. LinkedIn has none we can show, so an admin will check it.' : 'Your real name. Other players see it, and you can’t change it later.'}
+        <input value={name} readOnly={ui.me?.linkedin === 'done'} onChange={(e) => set(e.target.value)} minLength={2} maxLength={60} pattern="[A-Za-z][A-Za-z .'’\-]+" title="English letters only, without numbers" required autoComplete="name" />
       </label>
       <button className={css.main} disabled={busy}>{busy ? 'Walking in…' : 'Walk in'}</button>
       {error && <p className={css.warn}>{error}</p>}
     </form>
+  )
+}
+
+function Seat({ game, name, close }: { game: Game; name: string; close: () => void }) {
+  const [busy, wait] = useState(false), [error, fail] = useState('')
+  return (
+    <Panel title={`Seat ${game.seat + 1}`} close={close}>
+      <p>This writes <b>{name}</b> on the seat for everyone to see. You get one seat, and it stays for good.</p>
+      <button className={css.main} disabled={busy} onClick={async () => { wait(true); const wrong = await game.takeSeat(); if (wrong) { fail(wrong); wait(false) } }}>{busy ? 'Writing…' : 'Write my name'}</button>
+      {error && <p className={css.warn} role="alert">{error}</p>}
+    </Panel>
   )
 }
 
@@ -359,28 +411,25 @@ function Chat({ game, ui }: { game: Game; ui: Ui }) {
 function Map({ game }: { game: Game }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
-    const cv = ref.current!, c = cv.getContext('2d')!, R = cv.width / 2, k = 2.9
+    const cv = ref.current!, c = cv.getContext('2d')!, R = cv.width / 2, k = 2.9, chart = new Chart(game.explore, game.campus.trees, 2)
     const draw = () => {
-      const { job, peers, look, events } = game.pins(), { x, z } = game.pos
+      if (game.covered) return
+      const { job, peers, look, events, pin } = game.pins(), { x, z } = game.pos
       c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, R * 2, R * 2)
       c.save(); c.beginPath(); c.arc(R, R, R, 0, 7); c.clip()
-      c.fillStyle = '#4c5a3c'; c.fillRect(0, 0, R * 2, R * 2)
+      c.fillStyle = '#15171a'; c.fillRect(0, 0, R * 2, R * 2)
       // Up on the map is the way the camera faces
       c.translate(R, R); c.rotate(look); c.scale(-k, -k); c.translate(-x, -z)
-      const rect = (r: readonly number[], f: string) => { c.fillStyle = f; c.fillRect(r[0], r[2], r[1] - r[0], r[3] - r[2]) }
-      rect(ground, '#a37b58'); rect([-9, 13, edge[2], edge[3]], '#b9b4aa'); rect([-140, 13, -153, -149], '#b9b4aa')
-      rect([court.x - court.w / 2, court.x + court.w / 2, court.z - court.l / 2, court.z + court.l / 2], '#3f8f7d')
-      rect([pitch.x - 1.5, pitch.x + 1.5, pitch.z - 10, pitch.z + 10], '#d9c9a0')
-      for (const w of wings) rect(w.rect, '#eef0f1')
-      rect(library, '#3b78c4'); rect(gym, '#a1503a'); rect(canteen, '#c9c2b0'); rect(hostel, '#8aa0b4')
-      c.strokeStyle = '#2b2f2c'; c.lineWidth = 1.2; c.strokeRect(edge[0], edge[2], edge[1] - edge[0], edge[3] - edge[2])
-      for (const [px, pz] of peers) { c.fillStyle = '#7fd0ff'; c.beginPath(); c.arc(px, pz, 1.9, 0, 7); c.fill() }
+      // The same picture as the big map, so what is not explored stays dark here too
+      c.save(); c.scale(-1, -1); c.drawImage(chart.refresh(), -WORLD.x1, -WORLD.z1, WORLD.x1 - WORLD.x0, WORLD.z1 - WORLD.z0); c.restore()
+      for (const [px, pz] of peers) if (game.explore.lit(px, pz)) { c.fillStyle = '#7fd0ff'; c.beginPath(); c.arc(px, pz, 1.9, 0, 7); c.fill() }
       c.restore()
       // Labels and markers stay upright, and far markers sit on the rim
       const at = (px: number, pz: number): [number, number] => { const dx = -(px - x) * k, dz = -(pz - z) * k; return [R + dx * Math.cos(look) - dz * Math.sin(look), R + dx * Math.sin(look) + dz * Math.cos(look)] }
       c.font = '600 19px "Barlow Semi Condensed", Barlow, system-ui, sans-serif'; c.textAlign = 'center'
-      for (const w of [...wings, { id: 'D', rect: library }, { id: 'Gym', rect: gym }, { id: 'Food', rect: canteen }]) { const [a, b] = at((w.rect[0] + w.rect[1]) / 2, (w.rect[2] + w.rect[3]) / 2); if (Math.hypot(a - R, b - R) < R - 14) { c.fillStyle = '#10130f'; c.fillText(w.id.startsWith('block-') ? w.id.slice(6).toUpperCase() : w.id, a, b + 6) } }
-      for (const [tone, [px, pz]] of [...events.map((e) => ['#d2333f', e] as const), ...job.map((e) => ['#f4c343', e] as const)]) { let [a, b] = at(px, pz); const d = Math.hypot(a - R, b - R), m = R - 12; if (d > m) { a = R + ((a - R) / d) * m; b = R + ((b - R) / d) * m } c.fillStyle = tone; c.strokeStyle = '#1c1607'; c.lineWidth = 2; c.beginPath(); c.arc(a, b, 8, 0, 7); c.fill(); c.stroke() }
+      const known = new Set(game.explore.known().map((s) => s.id))
+      for (const w of [...wings.map((w) => ({ ...w, spot: w.id as string })), { id: 'D', rect: library, spot: 'library' }, { id: 'Gym', rect: gym, spot: 'gym' }, { id: 'Food', rect: canteen, spot: 'canteen' }]) if (known.has(w.spot)) { const [a, b] = at((w.rect[0] + w.rect[1]) / 2, (w.rect[2] + w.rect[3]) / 2); if (Math.hypot(a - R, b - R) < R - 14) { c.fillStyle = '#10130f'; c.fillText(w.id.startsWith('block-') ? w.id.slice(6).toUpperCase() : w.id, a, b + 6) } }
+      for (const [tone, [px, pz]] of [...events.map((e) => ['#d2333f', e] as const), ...job.map((e) => ['#f4c343', e] as const), ...(pin ? [['#0fae60', [pin.x, pin.z] as const] as const] : [])]) { let [a, b] = at(px, pz); const d = Math.hypot(a - R, b - R), m = R - 12; if (d > m) { a = R + ((a - R) / d) * m; b = R + ((b - R) / d) * m } c.fillStyle = tone; c.strokeStyle = '#1c1607'; c.lineWidth = 2; c.beginPath(); c.arc(a, b, 8, 0, 7); c.fill(); c.stroke() }
       c.translate(R, R); c.rotate(look - game.yaw); c.fillStyle = '#fff'; c.strokeStyle = '#141b19'; c.lineWidth = 3; c.beginPath(); c.moveTo(0, -13); c.lineTo(9, 10); c.lineTo(0, 5); c.lineTo(-9, 10); c.closePath(); c.stroke(); c.fill()
     }
     draw()
@@ -394,10 +443,10 @@ function Touch({ game, ui }: { game: Game; ui: Ui }) {
   const pad = useRef<HTMLDivElement>(null), [at, move] = useState([0, 0])
   const go = (e: React.PointerEvent) => {
     const r = pad.current!.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 2 - 1, y = (e.clientY - r.top) / r.height * 2 - 1, d = Math.max(1, Math.hypot(x, y))
-    game.stick = { x: x / d, y: -y / d }
+    Object.assign(game.stick, { x: x / d, y: -y / d })
     move([x / d, y / d])
   }
-  const end = () => { game.stick = { x: 0, y: 0 }; move([0, 0]) }
+  const end = () => { Object.assign(game.stick, { x: 0, y: 0 }); move([0, 0]) }
   const key = (code: string) => ({
     onPointerDown(e: React.PointerEvent) {
       e.currentTarget.setPointerCapture(e.pointerId)
@@ -413,13 +462,13 @@ function Touch({ game, ui }: { game: Game; ui: Ui }) {
     <div className={css.touch}>
       <div ref={pad} role="application" aria-label="Move" className={css.pad} onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); go(e) }} onPointerMove={(e) => e.buttons && go(e)} onPointerUp={end} onPointerCancel={end}><i style={{ transform: `translate(${at[0] * 75}%, ${at[1] * 75}%)` }} /></div>
       <div className={css.taps}>
-        {(ui.sport || ui.prompt?.key === 'Q') && <button {...key('KeyQ')}>Stop</button>}
+        {(ui.sport || ui.prompt?.key === 'Q') && <button {...key('KeyQ')}>{ui.riding ? 'Get off' : 'Stop'}</button>}
         {(ui.sport?.title === 'Batting' || ui.sport?.title === 'Bowling') && <button {...key('KeyR')}>{ui.sport.title === 'Batting' ? 'Bowl' : 'Bat'}</button>}
         {ui.sport && <button {...key('Mouse')}>{sportAction(ui.sport.title)}</button>}
         {ui.prompt?.key === 'E' && <button {...key('KeyE')}>Use</button>}
         {ui.near && <button {...key('KeyF')}>Greet</button>}
-        {!ui.sport && <button {...key('KeyB')}>Emote</button>}
-        {!ui.sport && <button {...key('Space')}>Jump</button>}
+        {!ui.sport && !ui.riding && <button {...key('KeyB')}>Emote</button>}
+        {!ui.sport && <button {...key('Space')}>{ui.riding ? 'Bell' : 'Jump'}</button>}
       </div>
     </div>
   )

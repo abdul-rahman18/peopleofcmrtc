@@ -54,3 +54,15 @@ The `/admin` and `/Events` pages from the first version keep their own, separate
 ## Checking it
 
 `psql "$DATABASE_URL" -f supabase/events_check.sql` and the same with `clubs_check.sql` test the rules and undo everything they did.
+
+## People and profiles
+
+Players open **People** with P, from the menu, or by selecting "on campus" at the top left. It lists who is playing now, and each player can be added as a friend from there. Selecting a name on the leaderboard opens that player's profile.
+
+- LinkedIn, Instagram, GitHub, X and a website are optional. Only usernames are saved, and the game builds the addresses. Players type these themselves and nobody checks them, LinkedIn included: signing in with LinkedIn gives a name but no profile address.
+- A player can show their socials and website to friends only.
+- No player ever sees another player's sign-in email.
+
+Run `202612280009_socials.sql` after the earlier migrations, before putting this version of the site online. `supabase/socials_check.sql` tests it. The site that was live before keeps working with it.
+
+Admins get an **Admin** link in the game's menu. The dashboard's tabs show how many posts, players and drawings are waiting for them.

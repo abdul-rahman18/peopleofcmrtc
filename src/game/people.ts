@@ -2,13 +2,14 @@ import * as THREE from 'three'
 import type { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { female } from './plan'
+import { dyed, extras, tidyLook, type Look } from './looks'
 
-export type Anim = 'idle' | 'walk' | 'run' | 'jump' | 'wave' | 'sit' | 'lift' | 'sweep' | 'throw' | 'cheer' | 'talk' | 'drink' | 'phone' | 'work' | 'bat' | 'swing' | 'kick' | 'clap' | 'laugh' | 'dance' | 'present' | 'stretch' | 'pick' | 'namaste' | 'shake' | 'five' | 'bump'
-const CLIP: Partial<Record<Anim, string>> = { jump: 'idle', namaste: 'idle', dance: 'idle', laugh: 'idle', lift: 'idle', sweep: 'work', throw: 'idle', bat: 'idle', swing: 'idle', kick: 'idle', shake: 'idle', five: 'idle', bump: 'idle' }
+export type Anim = 'idle' | 'walk' | 'run' | 'jump' | 'wave' | 'sit' | 'lift' | 'sweep' | 'throw' | 'cheer' | 'talk' | 'drink' | 'phone' | 'work' | 'bat' | 'swing' | 'kick' | 'clap' | 'laugh' | 'dance' | 'present' | 'stretch' | 'pick' | 'namaste' | 'shake' | 'five' | 'bump' | 'ride'
+const CLIP: Partial<Record<Anim, string>> = { jump: 'idle', namaste: 'idle', dance: 'idle', laugh: 'idle', lift: 'idle', sweep: 'work', throw: 'idle', bat: 'idle', swing: 'idle', kick: 'idle', shake: 'idle', five: 'idle', bump: 'idle', ride: 'sit' }
 /** Poses that keep the feet planted whatever the ground speed. */
 /** Everyone uses the women's recording of these, because the men's hardly moves. */
 const BIG = new Set(['wave', 'cheer'])
-const PLANTED = new Set<Anim>(['sit', 'lift', 'bat', 'swing'])
+const PLANTED = new Set<Anim>(['sit', 'lift', 'bat', 'swing', 'ride'])
 // Walking to sprinting, slowest first. PACE is the metres a second each recording covers, so feet do not slide.
 const GAITS = ['walk', 'brisk', 'jog', 'run', 'sprint']
 const PACE: Record<string, number> = { walk: 1.02, brisk: 1.49, jog: 2.41, run: 2.87, sprint: 5.86, f_walk: 1.21, f_brisk: 1.52, f_jog: 2.27, f_run: 2.76, f_sprint: 5.38 }
@@ -48,9 +49,22 @@ export class People {
       })))
     return m
   }
-  async make(id: string) {
+  private masks = new Map<string, Promise<THREE.Texture>>()
+  /** Says which part of the character each spot on its texture belongs to. */
+  private mask(id: string) {
+    let m = this.masks.get(id)
+    if (!m) this.masks.set(id, (m = new THREE.TextureLoader().loadAsync(`${this.base}people/${id}-parts.png`).then((t) => { t.flipY = false; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; return t })))
+    return m
+  }
+  async make(id: string, look?: Look) {
     const [m, clips] = await Promise.all([this.model(id), this.moves()])
-    return new Person(clone(m), clips, id)
+    const p = new Person(clone(m), clips, id)
+    if (look) await this.wear(p, look)
+    return p
+  }
+  /** Puts a player's colours, glasses, cap, bag and ID card on their character. */
+  async wear(p: Person, look: Look) {
+    p.dress(tidyLook(look), await this.mask(p.id))
   }
 }
 
@@ -64,7 +78,7 @@ export class Person {
   onBench = false
   held?: THREE.Object3D
   /** Height of the floor under a point. Set it for people close to the camera, and their feet find steps and slopes. */
-  ground?: (x: number, z: number) => number
+  ground?: (x: number, z: number, y?: number) => number
   /** Which way to look, in radians from straight ahead. */
   gaze = 0
   /** Where the hands should be, such as on a ball. */
@@ -74,6 +88,8 @@ export class Person {
   private held2: { L?: Grip; R?: Grip } = {}
   /** Leaning forward from the ankles, in radians. */
   lean = 0
+  /** On a cycle: where the hips and ankles belong, how far the back bends, how strongly all of it applies, and the cycle's own slope and lean. */
+  rider?: { hip: THREE.Vector3; L: THREE.Vector3; R: THREE.Vector3; fold: number; w: number; pitch: number; roll: number }
   /** Goes up by one each time a foot lands. */
   steps = 0
   private tilt = new THREE.Group()
@@ -123,6 +139,30 @@ export class Person {
     this.actions.get(this.own('idle'))!.time = Math.random() * 5
   }
   bone(name: string) { return this.bones[name] }
+  private tinted: THREE.Material[] = []
+  private worn: THREE.Object3D[] = []
+  dress(look: Look, parts: THREE.Texture) {
+    const body = this.skins.filter((s): s is THREE.SkinnedMesh => (s as THREE.SkinnedMesh).isSkinnedMesh)
+    this.undress(); this.skins = body
+    const by = (n: string) => body.find((s) => ((s.userData.plain ?? s.material) as THREE.Material).name === n)
+    for (const s of body) {
+      const plain = (s.userData.plain ??= s.material) as THREE.MeshStandardMaterial
+      if (look.top || look.bottom || look.shoes || look.hair || look.skin || look.pattern !== 'none') { const m = dyed(plain, this.id, look, parts); s.material = m; this.tinted.push(m) } else s.material = plain
+    }
+    const torso = by('body'), head = by('head')
+    if (!torso || !head) return
+    for (const { bone, at } of extras(this.id, look, torso.geometry, head.geometry)) {
+      const b = this.bones[bone], k = torso.skeleton.bones.indexOf(b as THREE.Bone)
+      if (k < 0) continue
+      at.applyMatrix4(torso.skeleton.boneInverses[k]); b.add(at); this.worn.push(at)
+      at.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.frustumCulled = false; this.skins.push(m) } })
+    }
+  }
+  private undress() {
+    for (const m of this.tinted) m.dispose()
+    for (const w of this.worn) { w.removeFromParent(); w.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose() } }) }
+    this.tinted = []; this.worn = []
+  }
   private skins: THREE.Mesh[] = []
   /** Draws the body or leaves it out, with or without its shadow in the sun. */
   show(seen: boolean, shade: boolean) { for (const m of this.skins) { m.visible = seen; m.castShadow = shade } }
@@ -189,7 +229,7 @@ export class Person {
     }
     this.yaw = yaw
     this.tilt.rotation.set(THREE.MathUtils.clamp(this.push * 0.014 + this.pace * 0.008, -0.1, 0.16) + this.lean, 0, THREE.MathUtils.clamp(-this.spin * this.pace * 0.012, -0.2, 0.2))
-    this.tilt.position.y = 0
+    this.tilt.position.set(0, 0, 0)
     if (this.flying && !air) this.landing = 0
     this.flying = air
     if (this.landing < 1) this.landing = Math.min(1, this.landing + dt / 0.42)
@@ -199,6 +239,8 @@ export class Person {
     this.facing += (this.gaze - this.facing) * ease(6)
     if (Math.abs(this.facing) > 0.02) { this.twist('Neck', this.facing * 0.4); this.twist('Head', this.facing * 0.5) }
     this.act(air)
+    if (this.rider) this.saddle(this.rider)
+    else {
     if (this.onBench && this.anim === 'sit') {
       for (const s of ['L', 'R'] as const) {
         const side = s === 'L' ? 1 : -1
@@ -216,7 +258,8 @@ export class Person {
         this.hold(s, palm, 1)
       }
     }
-    if ((this.ground || this.dip > 0.002) && this.anim !== 'sit' && !air) this.stand(dt)
+      if ((this.ground || this.dip > 0.002) && this.anim !== 'sit' && !air) this.stand(dt)
+    }
     for (const s of ['L', 'R'] as const) {
       const to = this.hands[s]
       this.reach[s] += ((to ? 1 : 0) - this.reach[s]) * ease(10)
@@ -300,7 +343,7 @@ export class Person {
     this.root.updateMatrixWorld(true)
     for (const s of ['L', 'R'] as const) {
       this.bones[s + '_Foot'].getWorldPosition(at[s])
-      const to = this.ground ? THREE.MathUtils.clamp(this.ground(at[s].x, at[s].z) - this.root.position.y, -0.45, 0.45) : 0
+      const to = this.ground ? THREE.MathUtils.clamp(this.ground(at[s].x, at[s].z, this.root.position.y) - this.root.position.y, -0.45, 0.45) : 0
       this.lift[s] += (to - this.lift[s]) * (1 - Math.exp(-dt * 16))
     }
     const { L, R } = this.lift
@@ -312,6 +355,21 @@ export class Person {
       this.limb(s + '_Thigh', s + '_Calf', s + '_Foot', at[s], bend.set(0, 0.15, 1).applyQuaternion(this.root.quaternion))
       foot.updateWorldMatrix(true, false)
       this.set(foot, flat, 1)
+    }
+  }
+  /** Moves the hips onto the seat, bends the back towards the bars and puts the feet where they belong. */
+  private saddle(r: NonNullable<Person['rider']>) {
+    this.tilt.rotation.set(r.pitch * r.w, 0, r.roll * r.w)
+    this.root.updateMatrixWorld(true)
+    this.tilt.position.copy(this.bones.Pelvis.getWorldPosition(a).negate().add(r.hip).multiplyScalar(r.w).applyQuaternion(q1.copy(this.root.quaternion).invert()))
+    this.root.updateMatrixWorld(true)
+    this.pitch('Spine', r.fold * 0.6 * r.w); this.pitch('Spine1', r.fold * 0.4 * r.w); this.pitch('Head', -r.fold * 0.7 * r.w)
+    for (const s of ['L', 'R'] as const) {
+      this.limb(s + '_Thigh', s + '_Calf', s + '_Foot', r[s], bend.set(s === 'L' ? 0.1 : -0.1, 0.4, 1).applyQuaternion(this.root.quaternion), r.w)
+      // Toes point ahead and a little down
+      const foot = this.bones[s + '_Foot']
+      foot.updateWorldMatrix(true, false)
+      this.along(s + '_Foot', b.set(0, -0.97, -0.22).normalize().applyQuaternion(this.root.quaternion).clone(), r.w)
     }
   }
   /** How far the knees bend, in metres. */
@@ -429,7 +487,7 @@ export class Person {
   private side = new THREE.Vector3()
   private grip: Grip = { to: new THREE.Vector3(), thumb: new THREE.Vector3(), close: 0, thumbs: 0 }
   private touch = new THREE.Vector3()
-  dispose() { this.mixer.stopAllAction(); this.root.removeFromParent() }
+  dispose() { this.undress(); this.mixer.stopAllAction(); this.root.removeFromParent() }
 }
 
 const leads = new Map<string, number>()

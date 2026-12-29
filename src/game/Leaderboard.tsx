@@ -9,7 +9,7 @@ const ago = (ms?: number) => {
   const [n, unit] = min < 60 ? [min, 'minute'] : min < 1440 ? [Math.round(min / 60), 'hour'] : [Math.round(min / 1440), 'day']
   return `${n} ${unit}${n > 1 ? 's' : ''} ago`
 }
-const section = (title: string, rows: Rank[], none: string) => (
+const section = (title: string, rows: Rank[], none: string, onPerson?: (id: string) => void) => (
   <tbody>
     <tr>
       <th colSpan={5} scope="rowgroup" className={css.section}>
@@ -27,7 +27,13 @@ const section = (title: string, rows: Rank[], none: string) => (
       <tr key={r.rank} className={r.me ? css.mine : undefined}>
         <td className={css.num}>{r.rank}</td>
         <td className={css.name}>
-          {r.name}
+          {r.id && !r.me && onPerson ? (
+            <button className={css.link} title={`See ${r.name}'s profile`} onClick={() => onPerson(r.id!)}>
+              {r.name}
+            </button>
+          ) : (
+            r.name
+          )}
           {r.me && ' (you)'}
           {!r.online && <div className={css.quiet}>{ago(r.last)}</div>}
         </td>
@@ -43,10 +49,13 @@ export default function Leaderboard({
   open,
   onClose,
   load = leaderboard,
+  onPerson,
 }: {
   open: boolean
   onClose: () => void
   load?: () => Promise<Rank[]>
+  /** Opens a player's profile. */
+  onPerson?: (id: string) => void
 }) {
   const [rows, set] = useState<Rank[]>(),
     [error, fail] = useState('')
@@ -91,8 +100,8 @@ export default function Leaderboard({
                 <th className={css.num}>Tokens</th>
               </tr>
             </thead>
-            {section('On campus now', rows.filter((r) => r.online), 'Nobody is on campus right now.')}
-            {section('Visited before', rows.filter((r) => !r.online), 'Everyone who has joined is on campus.')}
+            {section('On campus now', rows.filter((r) => r.online), 'Nobody is on campus right now.', onPerson)}
+            {section('Visited before', rows.filter((r) => !r.online), 'Everyone who has joined is on campus.', onPerson)}
           </table>
         )}
       </section>

@@ -3,7 +3,7 @@ import { build } from 'esbuild'
 import { cp, mkdir, writeFile } from 'node:fs/promises'
 
 const out = 'dist/play'
-const empty = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'LIVE_URL', 'GOOGLE_SIGN_IN', 'OFFLINE', 'GAME_FILES'].map((k) => [`process.env.NEXT_PUBLIC_${k}`, '""'])
+const empty = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'LIVE_URL', 'WATER_URL', 'GOOGLE_SIGN_IN', 'OFFLINE', 'GAME_FILES'].map((k) => [`process.env.NEXT_PUBLIC_${k}`, '""'])
 await mkdir(out, { recursive: true })
 await build({
   entryPoints: ['src/game/standalone.tsx'],
@@ -11,6 +11,7 @@ await build({
   bundle: true,
   minify: true,
   jsx: 'automatic',
+  loader: { '.woff2': 'dataurl' },
   define: { 'process.env.NODE_ENV': '"production"', ...Object.fromEntries(empty) },
   logLevel: 'info',
 })

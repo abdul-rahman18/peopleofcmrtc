@@ -140,7 +140,11 @@ begin
  perform pg_temp.fails($q$select public.game_post(null,pg_temp.post('event','csi','No seats',1,2,'{"capacity":0}'))$q$,'Places can be%');
  perform pg_temp.fails($q$select public.game_post(null,pg_temp.post('event','csi','Seats',1,2,'{"capacity":"many"}'))$q$,'Places can be%');
  perform pg_temp.fails($q$select public.game_post(null,pg_temp.post('event','csi','Nowhere',1,2,'{"place":"moon"}'))$q$,'Choose where%');
- perform pg_temp.fails($q$select public.game_post(null,pg_temp.post('event','csi','Stage',1,2,'{"place":"auditorium"}'))$q$,'That place is not in the game yet%');
+ -- Every place is built now, so take one away to check that an unbuilt place is refused.
+ update game.venues set x=null,z=null where id='canteen';
+ perform pg_temp.fails($q$select public.game_post(null,pg_temp.post('event','csi','Stage',1,2,'{"place":"canteen"}'))$q$,'That place is not in the game yet%');
+ update game.venues set x=-37,z=-206 where id='canteen';
+ perform pg_temp.want((select bool_and(x is not null and z is not null) from game.venues where id='auditorium'),'the auditorium is a place in the game');
  perform pg_temp.fails($q$select public.game_post(null,pg_temp.post('event','csi','Dates',1,2,'{"starts":"soon"}'))$q$,'Choose the dates');
  perform pg_temp.fails($q$select public.game_post(null,pg_temp.post('event','nobody','Group',1,2))$q$,'You cannot post%');
  perform pg_temp.fails($q$select public.game_post(null,null)$q$,'Choose an event%');

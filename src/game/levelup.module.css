@@ -1,0 +1,17 @@
+.page { width: 100%; display: grid; gap: 14px; }
+.page button { min-height: 32px; padding: 2px 12px; }
+.steps { margin: 0; padding: 0 0 0 20px; list-style: decimal; display: grid; gap: 8px; }
+.ways { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.ways th, .ways td { padding: 6px 8px 6px 0; border-top: 1px solid rgb(255 255 255 / 12%); text-align: right; font-weight: 500; vertical-align: top; }
+.ways thead th { border: 0; color: #a9b5ae; font-size: 14px; }
+.ways th:first-child { text-align: left; }
+.ways small { display: block; color: #a9b5ae; font-size: 14px; }
+.ways .shut { color: #a9b5ae; }
+.tabs { display: flex; gap: 8px; }
+.tabs button[aria-selected='true'] { border-color: #e8b34a; background: rgb(232 179 74 / 22%); }
+
+.tip { position: absolute; z-index: 10; top: 14px; left: 50%; transform: translateX(-50%); width: min(440px, 40vw); box-sizing: border-box; display: grid; justify-items: start; gap: 6px; padding: 10px 44px 10px 14px; border-radius: 8px; border-left: 4px solid #e8b34a; background: rgb(20 27 25 / 88%); }
+.tip button { min-height: 32px; padding: 2px 12px; }
+.tip .shutTip { position: absolute; top: 4px; right: 4px; width: 36px; min-height: 36px; padding: 0; border: 0; background: none; font-size: 22px; line-height: 1; }
+@media (pointer: coarse) and (orientation: portrait) { .tip { top: 310px; width: calc(100vw - 28px); } }
+@media (pointer: coarse) and (orientation: landscape) { .tip { top: 48px; width: 38vw; padding: 6px 40px 6px 10px; font-size: 14px; gap: 4px; } }

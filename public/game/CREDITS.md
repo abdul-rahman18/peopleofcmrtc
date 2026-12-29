@@ -7,6 +7,7 @@ Game: the CodeOHolics Community.
 - Trees and bushes: grown with ez-tree by Daniel Greenheck, MIT licence. https://github.com/dgreenheck/ez-tree
 - The small window reflection mask was baked from these tree meshes at their positions along the in-game driveway.
 - Surface textures, plant pot, fan, bin, bench and street lamp: Poly Haven, CC0. https://polyhaven.com
+- Menu lettering: Black Ops One by The Black-Ops Project Authors and Mr Dafoe by Alejandro Paul, SIL Open Font License 1.1. The licence is in src/game/fonts/OFL.txt.
 - Academic block exterior plaster uses [Painted Plaster Wall](https://polyhaven.com/a/painted_plaster_wall) by Amal Kumar, via Poly Haven under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The game uses a lightened diffuse photograph and an OpenGL normal map, converted to WebP. Each tile spans two metres.
 - The basketball hoops and football goals use CC0 models and textures by tevy.dev. [Original assets and campus adaptations](props/sport-equipment.LICENSE.txt).
 - 3D engine: three.js, MIT licence. https://threejs.org

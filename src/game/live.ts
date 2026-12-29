@@ -1,8 +1,9 @@
 import { cloud } from '../client'
 import type { Activity, Character, Wall } from './client'
 import { Clock } from './track'
+import type { VoiceMessage } from './voice'
 
-export type Anim = 'idle' | 'walk' | 'run' | 'jump' | 'wave' | 'sit' | 'lift' | 'sweep' | 'throw' | 'clap' | 'cheer' | 'dance' | 'laugh' | 'stretch' | 'talk' | 'shake' | 'five' | 'bump'
+export type Anim = 'idle' | 'walk' | 'run' | 'jump' | 'wave' | 'sit' | 'lift' | 'sweep' | 'throw' | 'clap' | 'cheer' | 'dance' | 'laugh' | 'stretch' | 'talk' | 'shake' | 'five' | 'bump' | 'ride'
 /** Things two people do together. */
 export type Greet = 'shake' | 'five' | 'bump' | 'dance'
 export type LiveState = {
@@ -20,7 +21,7 @@ export type LiveEvent =
   | { type: 'paint'; wall: Wall }
   | { type: 'chat'; text: string }
   | { type: 'greet'; to: string; act: Greet; ok: boolean }
-export type Live = { send(state: LiveState): void; event(event: LiveEvent): void; leave(): void }
+export type Live = { send(state: LiveState): void; event(event: LiveEvent): void; voice(message: Record<string, unknown>): void; leave(): void }
 
 type Batch = {
   k: 'peers'
@@ -37,13 +38,16 @@ export function joinLive({
   me,
   onPeers,
   onEvent,
+  onVoice,
 }: {
   me: { id: string; name: string; character: Character }
   onPeers(peers: Peer[]): void
   onEvent(event: LiveEvent & { from: string }): void
+  /** null when the connection is lost */
+  onVoice?(message: VoiceMessage | null): void
 }): Live {
   const url = process.env.NEXT_PUBLIC_LIVE_URL
-  if (!url || !cloud) return { send() {}, event() {}, leave() {} }
+  if (!url || !cloud) return { send() {}, event() {}, voice() {}, leave() {} }
   const auth = cloud.auth
   const people = new Map<string, { name: string; character: Character }>()
   const peers = new Map<string, Peer>()
@@ -52,6 +56,7 @@ export function joinLive({
     empty: ReturnType<typeof setTimeout> | undefined,
     ready = false,
     done = false,
+    rides = false,
     opening = false,
     tries = 0,
     last = 0,
@@ -65,20 +70,23 @@ export function joinLive({
     timer = undefined
     if (!waiting) return
     last = Date.now()
-    post({ k: 's', ...waiting })
+    // A room from before cycles would refuse the whole message, so there a rider is seen running
+    post({ k: 's', ...waiting, ...(waiting.anim === 'ride' && !rides ? { anim: 'run' } : {}) })
     waiting = undefined
   }
   function receive(raw: string) {
-    const m = JSON.parse(raw) as Batch | { k: 'ready' } | { k: 'event'; event: LiveEvent & { from: string } }
+    const m = JSON.parse(raw) as Batch | { k: 'ready'; ride?: boolean } | { k: 'event'; event: LiveEvent & { from: string } } | ({ k: 'v' } & VoiceMessage)
     if (m.k === 'ready') {
       ready = true
+      rides = m.ride === true
       tries = 0
       // The room now sends everyone again, so whoever left meanwhile is dropped
       clearTimeout(empty)
       clock = new Clock()
       people.clear()
       peers.clear()
-    } else if (m.k === 'event') {
+    } else if (m.k === 'v') onVoice?.(m)
+    else if (m.k === 'event') {
       if (m.event.from !== me.id) onEvent(m.event)
     } else if (m.k === 'peers') {
       for (const id of m.left || []) {
@@ -114,6 +122,7 @@ export function joinLive({
     ws.onmessage = (e) => receive(String(e.data))
     ws.onclose = (e) => {
       if (socket !== ws) return
+      if (ready) onVoice?.(null)
       ready = false
       const clear = () => {
         people.clear()
@@ -141,6 +150,7 @@ export function joinLive({
       timer ??= setTimeout(flush, Math.max(0, last + GAP - Date.now()))
     },
     event: (event) => post({ k: 'e', event }),
+    voice: (message) => post({ k: 'v', ...message }),
     leave() {
       done = true
       clearTimeout(timer)

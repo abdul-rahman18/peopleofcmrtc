@@ -1,0 +1,33 @@
+.dock { position: absolute; z-index: 12; right: 16px; bottom: 64px; display: grid; justify-items: end; gap: 4px; }
+.dock .mic, .panel .mic { display: inline-flex; align-items: center; gap: 8px; }
+.mic[data-on='true'] { border-color: #69b578; background: rgb(32 84 52 / 92%); }
+.mic[data-on='true']:hover:not(:disabled) { background: rgb(41 104 65 / 95%); }
+.mic[data-loud='true'] { outline: 3px solid #8fe0a0; }
+.heard { padding: 2px 8px; border-radius: 6px; background: rgb(20 27 25 / 70%); font-size: 14px; pointer-events: none; }
+.talking { position: absolute; z-index: 11; right: 16px; bottom: 140px; display: grid; justify-items: end; gap: 4px; pointer-events: none; }
+.talking span { display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px; border-radius: 6px; background: rgb(20 27 25 / 75%); font-weight: 600; }
+.talking i { width: 9px; height: 9px; border-radius: 50%; background: #8fe0a0; }
+.invite { position: absolute; z-index: 30; left: 50%; top: 32%; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; width: max-content; max-width: min(520px, 88vw); box-sizing: border-box; padding: 12px 16px; border-radius: 8px; background: rgb(20 27 25 / 94%); }
+.panel { width: 100%; display: grid; gap: 14px; }
+.panel h3 { margin: 0 0 4px; font-size: 18px; font-weight: 700; }
+.panel section { display: grid; justify-items: start; gap: 8px; padding-top: 12px; border-top: 1px solid rgb(255 255 255 / 12%); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice { display: inline-flex; }
+.choice button:first-child { border-radius: 6px 0 0 6px; }
+.choice button:last-child { border-left: 0; border-radius: 0 6px 6px 0; }
+.panel button[aria-pressed='true']:not(.mic) { border-color: #e8b34a; background: rgb(232 179 74 / 22%); }
+.quiet { color: #a9b5ae; font-size: 15px; }
+.warn { color: #ffb4a0; }
+.people { width: 100%; padding: 0; list-style: none; }
+.people li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 0; border-top: 1px solid rgb(255 255 255 / 12%); }
+.people li:first-child { border-top: 0; }
+.who { flex: 1 1 130px; display: grid; min-width: 0; overflow-wrap: anywhere; }
+.who small { color: #a9b5ae; font-size: 14px; }
+@media (pointer: coarse) {
+  .dock .mic kbd, .invite button kbd { display: none; }
+  .dock { gap: 2px; }
+  .dock .mic { min-height: 40px; padding: 0 12px; }
+  .heard { font-size: 12px; }
+}
+@media (pointer: coarse) and (orientation: portrait) { .dock { top: 146px; bottom: auto; right: 130px; } .talking { bottom: 262px; font-size: 14px; } .invite { width: 300px; } .invite span { flex: 1 0 100%; text-align: center; } }
+@media (pointer: coarse) and (orientation: landscape) { .dock { top: 44px; bottom: auto; right: calc(max(10px, env(safe-area-inset-right)) + 104px); } .dock .mic { min-height: 36px; font-size: 14px; } .talking { top: 84px; bottom: auto; right: max(10px, env(safe-area-inset-right)); font-size: 13px; } .talking span:nth-child(n + 3) { display: none; } }

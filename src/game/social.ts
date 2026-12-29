@@ -67,7 +67,15 @@ export type Person = {
   about: string
   department: string | null
   year: string
+  /** Their website. Empty here, like the usernames below, when they show those to friends only. */
   link: string
+  /** Usernames the player typed. Nobody has checked them. */
+  linkedin: string
+  instagram: string
+  github: string
+  x: string
+  /** They show their website and socials to friends only. */
+  private: boolean
   online: boolean
   /** Clubs and departments they post for. */
   posts: string[]
@@ -105,7 +113,29 @@ export type Desk = {
   reports: { player: string; name: string; status: string; reports: { by: string; reason: string; at: number }[] }[]
 }
 export type FriendAction = 'add' | 'remove' | 'block' | 'unblock'
-export type Profile = { about: string; department: string; year: string; link: string }
+/** Socials the player can add. Only the username is saved. */
+export const sites = {
+  linkedin: { name: 'LinkedIn', at: 'https://www.linkedin.com/in/', hosts: /^linkedin\.com$/ },
+  instagram: { name: 'Instagram', at: 'https://www.instagram.com/', hosts: /^instagram\.com$/ },
+  github: { name: 'GitHub', at: 'https://github.com/', hosts: /^github\.com$/ },
+  x: { name: 'X', at: 'https://x.com/', hosts: /^(x|twitter)\.com$/ },
+}
+export type Site = keyof typeof sites
+/** The username in what someone typed or pasted: a name, an @name or a link to their page. */
+export function username(site: Site, text: string) {
+  const typed = text.trim(),
+    link = /^(?:https?:\/\/)?(?:[a-z]+\.)?([a-z]+\.com)\/(?:in\/)?([^/?#]*)/i.exec(typed)
+  if (!link) return typed.replace(/^@/, '')
+  if (!sites[site].hosts.test(link[1].toLowerCase())) throw Error('That is not a link to ' + sites[site].name)
+  return link[2].replace(/^@/, '')
+}
+export type Profile = {
+  about: string
+  department: string
+  year: string
+  link: string
+  socials: Record<Site, string> & { private: boolean }
+}
 
 /** Small. Call it about once a minute. */
 export const news = () => call<News>('news')

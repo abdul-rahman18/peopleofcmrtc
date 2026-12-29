@@ -17,5 +17,6 @@ test('the live room passes on known greetings only', () => {
 test('the live room accepts the new emotes and refuses unknown ones', () => {
   const at = { x: 0, y: 0, z: -40, yaw: 0, activity: null }
   assert.ok(readState({ ...at, anim: 'shake' }))
+  assert.ok(readState({ ...at, anim: 'ride' }))
   assert.equal(readState({ ...at, anim: 'fly' }), undefined)
 })

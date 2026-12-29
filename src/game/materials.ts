@@ -113,6 +113,22 @@ export function makeMaterials(base: string, loader: THREE.TextureLoader) {
   plain('tealseat', 0x15849c, 0.75)
   plain('blueseat', 0x2a3fb5, 0.75)
   plain('greytop', 0x4a4644, 0.5)
+  // Auditorium
+  surface('purple', 'plaster', 0x967ab4, 3)
+  surface('stagewood', 'wood', 0xd2a878, 2.4, { roughness: 0.45 })
+  surface('tier', 'plaster', 0xb59a72, 3)
+  plain('purpledeep', 0x4b2d70, 0.75)
+  plain('curtain', 0x3c1f5c, 0.95)
+  plain('doorpurple', 0x5a3387, 0.55)
+  plain('tieredge', 0xd9b54a, 0.7)
+  plain('blackceiling', 0x17181b, 0.95)
+  plain('palewood', 0xd9bf96, 0.5)
+  plain('redseat', 0xa52430, 0.8)
+  plain('screen', 0xf4f5f7, 0.9, { emissive: 0xe9edf5, emissiveIntensity: 0.55 })
+  plain('warmlight', 0xffffff, 0.5, { emissive: 0xffd9a0, emissiveIntensity: 1.6 })
+  plain('lotus', 0xf07a2b, 0.7)
+  plain('lotusdeep', 0xd9541e, 0.7)
+  plain('lotusleaf', 0x2f9a52, 0.7)
   plain('sage', 0x7f9a94, 0.8)
   plain('turf', 0x4b7443, 0.95)
   plain('courtgreen', 0x1c9a78, 0.6)
@@ -259,5 +275,7 @@ export function sign(text: string, w: number, h: number, o: { bg?: string; fg?: 
     if (o.sub) { c.font = `600 ${H * 0.2}px ${o.font ?? 'Georgia, serif'}`; c.fillText(o.sub, left + (W - left) / 2, H * 0.82) }
   })
   const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.6, transparent: !o.bg, alphaTest: o.bg ? 0 : 0.3 })
+  // nights.ts lights these after 6 PM
+  if (o.glow) { mat.emissiveMap = map; mat.emissive.setHex(0xffffff); mat.emissiveIntensity = 0; mat.userData.afterDark = true }
   return new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat)
 }

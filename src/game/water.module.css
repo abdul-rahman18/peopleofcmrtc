@@ -1,0 +1,60 @@
+.shade { position: absolute; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgb(6 16 18 / 55%); }
+.menu { position: relative; box-sizing: border-box; width: min(600px, 100%); max-height: 88vh; max-height: 88dvh; overflow: auto; touch-action: pan-y; display: grid; gap: 14px; padding: 22px 24px; border-radius: 10px; background: rgb(16 27 29 / 96%); justify-items: start; }
+.menu h2 { padding-right: 40px; font-size: 28px; font-weight: 700; }
+.menu h3 { margin: 4px 0 0; font-size: 18px; font-weight: 700; }
+.menu ul { width: 100%; padding: 0; list-style: none; }
+.menu button.x { position: absolute; top: 14px; right: 14px; width: 40px; padding: 0; border: 0; background: none; font-size: 26px; line-height: 1; }
+.menu button.go, .invite button.go { border-color: #59c8ff; background: #59c8ff; color: #06222e; font-weight: 700; }
+.menu button.go:hover:not(:disabled), .invite button.go:hover { background: #86d8ff; }
+.teams { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.teams > div { display: grid; gap: 8px; align-content: start; justify-items: start; min-height: 120px; padding: 12px 14px; border-radius: 8px; overflow-wrap: anywhere; }
+.teams h3 { margin: 0; }
+.blue { background: rgb(47 143 232 / 24%); }
+.orange { background: rgb(240 122 36 / 24%); }
+.blueText { color: #7dbcff; }
+.orangeText { color: #ffa45f; }
+.list li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 8px 0; border-top: 1px solid rgb(255 255 255 / 12%); overflow-wrap: anywhere; }
+.list small { color: #a9b5ae; font-size: 14px; }
+.final { font-size: 22px; }
+.final b { font-size: 40px; line-height: 1; font-variant-numeric: tabular-nums; }
+.table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.table th, .table td { padding: 6px 8px 6px 0; border-top: 1px solid rgb(255 255 255 / 12%); text-align: left; }
+.table th { border: 0; color: #a9b5ae; font-weight: 500; }
+
+.invite { position: absolute; z-index: 30; top: 74px; left: 50%; transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: calc(100% - 24px); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 8px; background: rgb(16 27 29 / 94%); }
+
+.match { position: absolute; inset: 0; z-index: 10; overflow: hidden; pointer-events: none; text-shadow: 0 1px 3px rgb(0 0 0 / 80%); }
+.match button { pointer-events: auto; }
+.match ul { padding: 0; list-style: none; }
+.score { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.score b { min-width: 48px; box-sizing: border-box; padding: 2px 10px; border-radius: 6px; text-align: center; font-size: 30px; line-height: 1.15; text-shadow: none; }
+.score span { min-width: 52px; text-align: center; }
+.blueBox { background: #2473c4; }
+.orangeBox { background: #c9570f; }
+.feed { position: absolute; top: 14px; left: 16px; display: grid; gap: 4px; max-width: 34vw; }
+.feed li { animation: fade 6s forwards; }
+.cross { position: absolute; top: 50%; left: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px rgb(0 0 0 / 55%); }
+.cross i { position: absolute; inset: -11px; border: 3px solid #8fe0ff; border-radius: 50%; animation: land .28s forwards; }
+.big { position: absolute; top: 24%; left: 0; right: 0; display: grid; justify-items: center; gap: 6px; padding: 0 16px; font-size: 20px; text-align: center; }
+.big b { font-size: 76px; line-height: 1; }
+.gauges { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 18px; }
+.match .gauges label { display: grid; gap: 4px; font-size: 15px; }
+.gauge { width: 170px; height: 12px; border-radius: 6px; background: rgb(8 20 22 / 70%); overflow: hidden; }
+.gauge i { display: block; height: 100%; background: #59c8ff; transition: width .1s linear; }
+.gauge .wet { background: #dff5ff; }
+.hint { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); padding: 6px 14px; border-radius: 6px; background: rgb(16 27 29 / 80%); white-space: nowrap; }
+.quit { position: absolute; top: 12px; right: 14px; }
+.soak { position: absolute; inset: 0; transition: opacity .25s; background: radial-gradient(ellipse at center, transparent 42%, rgb(120 205 240 / 38%) 78%, rgb(190 235 255 / 62%)); }
+.splash { position: absolute; width: 26vmin; height: 26vmin; border-radius: 46% 54% 60% 40% / 52% 44% 56% 48%; background: radial-gradient(circle at 42% 36%, rgb(255 255 255 / 75%), rgb(150 215 245 / 40%) 45%, transparent 70%); animation: run .8s ease-in forwards; }
+.pad { position: absolute; left: 24px; bottom: 24px; width: 128px; height: 128px; border-radius: 50%; background: rgb(20 27 25 / 45%); touch-action: none; pointer-events: auto; display: grid; place-items: center; }
+.pad i { width: 52px; height: 52px; border-radius: 50%; background: rgb(243 241 234 / 75%); }
+.match button.fire, .match button.hop { position: absolute; padding: 0; border-radius: 50%; touch-action: none; }
+.match button.fire { right: 24px; bottom: 34px; width: 104px; height: 104px; background: rgb(36 115 196 / 80%); font-size: 18px; }
+.match button.hop { right: 140px; bottom: 24px; width: 64px; height: 64px; }
+@keyframes land { from { transform: scale(.5); } to { transform: scale(1.25); opacity: 0; } }
+@keyframes run { to { transform: translateY(22vh) scaleY(1.5); opacity: 0; } }
+@keyframes fade { 75% { opacity: 1; } to { opacity: 0; } }
+@media (pointer: coarse) { .gauge { width: 110px; } .match .gauges label { font-size: 13px; } }
+@media (pointer: coarse) and (orientation: portrait) { .gauges { bottom: 178px; } .hint { bottom: 230px; } .feed { top: 64px; max-width: 70vw; } .match button.fire { bottom: 44px; } .match button.hop { right: 44px; bottom: 160px; } .quit { top: 58px; } }
+@media (pointer: coarse) and (orientation: landscape) { .menu { padding: 14px 18px; gap: 10px; } .menu h2 { font-size: 21px; } .teams > div { min-height: 0; } .score { top: 6px; } .big { top: 15%; font-size: 16px; } .big b { font-size: 46px; } .gauges { bottom: 8px; gap: 12px; } .gauge { width: 90px; } .hint { bottom: 52px; font-size: 14px; } .pad { width: 112px; height: 112px; left: max(12px, env(safe-area-inset-left)); bottom: 10px; } .match button.fire { width: 88px; height: 88px; right: max(14px, env(safe-area-inset-right)); bottom: 16px; } .match button.hop { width: 56px; height: 56px; right: calc(max(14px, env(safe-area-inset-right)) + 100px); bottom: 12px; } .feed { left: max(12px, env(safe-area-inset-left)); font-size: 13px; } }
+@media (prefers-reduced-motion: reduce) { .splash { animation-duration: .01s; } }

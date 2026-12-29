@@ -11,7 +11,8 @@
     "test": "node --import ./scripts/types.mjs --test tests/*.test.mjs",
     "e2e": "playwright test",
     "demo": "node scripts/demo.mjs",
-    "build:play": "node scripts/play.mjs"
+    "build:play": "node scripts/play.mjs",
+    "build:water": "node scripts/water.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.109.0",
