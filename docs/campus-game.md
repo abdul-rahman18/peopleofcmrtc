@@ -49,3 +49,23 @@ A 50-place stand runs along the west boundary wall by the gate, with a workshop 
 ## Levelling up
 
 Help has a second tab, "How to level up" (key U, also "level up" under campus life in the Escape menu), and new players get one-time tips. The pay shown is in `src/game/tips.ts`; `tests/tips.test.mjs` fails if it differs from the database, so change both together.
+
+## Atmosphere and the events screen
+
+`ambience.ts` draws the birds, falling leaves, fireflies, level-up and goal confetti, the light where another player appears, and the screen on the drive that shows events and notices from the news call. The screen is a game feature, not something on the real campus. `Game.tsx` shows the next two events and short lines when players arrive or leave. All of it is client only.
+
+## Realism pass, 31 December
+
+Walls, roofs and paving carry weathering from one shader in `materials.ts`. Land beyond the walls has scrub in the terrain shader and distant tree groups (`wild` in `flora.ts`, drawn flat and never walked up to). Plants each take their own shade of green. Character hair cards are not drawn because they showed as white flecks. Triangles peak at 1.61M of the 1.66M budget.
+
+## Built-in graphics
+
+`gpu.ts` picks the light profile for Intel built-in graphics and software drawing; Options, graphics, in the Escape menu overrides it (auto, light, full) and reloads. Light caps the pixel ratio at 1, starts one quality step down, redraws shadows every fourth frame over a smaller area, shortens people and tree shadows and leaves out bushes beyond 75 m.
+
+## Far trees as pictures
+
+`public/game/tex/trees-far.webp` holds three 512 px pictures rendered from scanned Poly Haven trees. Big trees beyond the shadows, and the groves outside the walls, are two crossed planes showing one of them (`crossed` and `billboard` in `src/game/flora.ts`). Without the file the game falls back to the far tree models.
+
+## Parkour
+
+`parkour.ts` is the course on the east side of the sports ground: pads in climbing order, the sliding ones, and what follows the player up. The first half is fair; from the halfway pad it is very hard. Only a finish made with a keyboard earns the ₹10, once per player, paid by hand and marked under "Parkour prizes" on the dashboard. The server checks the order and timing of the checkpoints and the path walked between them (`202612280019_parkour.sql`, checked by `supabase/parkour_check.sql`). It cannot see the jumps, so a determined cheater can forge a run: look before paying.

@@ -27,11 +27,14 @@ import { ShotGuide } from './shotGuide'
 import { SportNet } from './sportNet'
 import { clockText, DayNight, hourAt } from './sky'
 import { GOAL } from './tips'
+import { Ambience, EventScreen } from './ambience'
+import { chooseGraphics, chosenGraphics, weakGpu, type Graphics } from './gpu'
 import { HOME, stalls } from './stalls'
 import { Badminton, Basketball, Cricket, Football, shuttleCourt, type BallMsg, type SportHud } from './sports'
 import { Walls } from './walls'
 import { leakingTap, Water } from './water/play'
 
+import { carry, Climber, padFloor, parkourRect } from './parkour'
 export type Phase = 'loading' | 'title' | 'pick' | 'play' | 'removed'
 /** What two people can do side by side. */
 export const greets: { id: Greet; name: string; ms: number; ask: string }[] = [
@@ -59,6 +62,8 @@ export type Ui = {
   toast: string; sport: SportHud | null; job: { name: string; done: number; total: number } | null
   entering: string; panel: Panel; paint: { wall: string; name: string; color: string; size: number; strokes: number } | null
   players: number; fps: number; scale: number; locked: boolean; model: string; chat: { from: string; text: string }[]; practice: boolean; sound: boolean; looked: boolean; unread: number; asks: number; riding: boolean; live: { title: string; place: string } | null
+  /** The next events and notices, and short lines about other players. */
+  next: { id: string; title: string; when: string; now: boolean }[]; feed: { id: number; text: string }[]
 }
 export type Options = {
   signOut?: () => Promise<void>
@@ -84,7 +89,7 @@ const QUALITY = [
 ]
 
 export class Game {
-  ui: Ui = { phase: 'loading', progress: 0, me: null, place: 'Campus', clock: '', night: false, prompt: null, near: '', toast: '', entering: '', sport: null, job: null, panel: null, paint: null, players: 1, fps: 60, scale: 1, locked: false, model: 'arjun', chat: [], practice: false, sound: true, looked: false, unread: 0, asks: 0, riding: false, live: null }
+  ui: Ui = { phase: 'loading', progress: 0, me: null, place: 'Campus', clock: '', night: false, prompt: null, near: '', toast: '', entering: '', sport: null, job: null, panel: null, paint: null, players: 1, fps: 60, scale: 1, locked: false, model: 'arjun', chat: [], practice: false, sound: true, looked: false, unread: 0, asks: 0, riding: false, live: null, next: [], feed: [] }
   pos = new THREE.Vector3(0, 0, -4)
   yaw = Math.PI
   hourOverride?: number
@@ -100,6 +105,10 @@ export class Game {
   walls = new Walls()
   /** What this player has opened on the map, and the secrets they found. */
   explore = new Explored()
+  private climber!: Climber
+  private touchedAt = -1e9
+  private coarse = false
+  private climbTime = 0
   /** A spot the player marked on the map. */
   pin: { x: number; z: number; name: string } | null = null
   /** True while the pause menu hides the campus, so nothing is drawn behind it. */
@@ -179,7 +188,10 @@ export class Game {
   private slow = 16.7
   /** Phones and tablets start with lighter graphics. */
   lite = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches
-  private tier = this.lite ? 2 : 0
+  /** The player's graphics choice, and whether the light profile is in use. */
+  readonly graphics = chosenGraphics()
+  readonly light = this.graphics === 'light' || (this.graphics === 'auto' && weakGpu())
+  private tier = this.lite ? 2 : this.light ? 1 : 0
   private late = 0
   private counted = 0
   private span = 0
@@ -227,13 +239,19 @@ export class Game {
     this.scene.add(cycles.group); this.campus.boxes.push(...cycles.boxes())
     this.riding = new Riding(this, cycles)
     this.hit = new Colliders(this.campus.boxes)
+    this.coarse = matchMedia('(pointer: coarse)').matches
+    this.climber = new Climber(this.opt.backend, (text, ms) => this.say(text, ms))
     for (const w of wings) for (let f = 0; f < 5; f++) this.doorsTo(w.id, f, 0)
     this.liftDoors.frustumCulled = false; this.scene.add(this.liftDoors)
     this.leaves.frustumCulled = false; classDoors.forEach((_, k) => this.swingDoor(k, 0))
+    this.ambience = new Ambience()
+    this.screen = new EventScreen(-4.6, floorAt(-4.6, -27), -27, 0.5)
+    this.campus.boxes.push({ x0: -6.1, x1: -3.1, y0: 0, y1: 4.4, z0: -27.8, z1: -26.2 })
+    this.scene.add(this.ambience.group, this.screen.group)
     this.scene.add(this.markWall.group, this.leaves, leakingTap(this.mats), this.campus.group, this.nights.group, this.walls.group, this.jobMarks, this.flags)
-    this.day = new DayNight(this.renderer, this.scene, this.mats, this.campus.lamps, this.lite ? 2 : 5)
+    this.day = new DayNight(this.renderer, this.scene, this.mats, this.campus.lamps, this.lite || this.light ? 2 : 5, this.light ? 45 : 70)
     this.set({ progress: 0.25 })
-    this.flora = new Flora(this.campus.trees)
+    this.flora = new Flora(this.campus.trees, this.light)
     this.scene.add(this.flora.group)
     this.gear()
     let done = 0
@@ -278,7 +296,7 @@ export class Game {
   private warmed = new WeakSet<THREE.Texture>()
   private terrain(tl: THREE.TextureLoader) {
     const t = (n: string, srgb: boolean) => { const x = tl.load(`${this.opt.base}tex/${n}.webp`); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.anisotropy = 8; if (srgb) x.colorSpace = THREE.SRGBColorSpace; return x }
-    const m = new THREE.MeshStandardMaterial({ map: t('earth_d', true), normalMap: t('earth_n', false), roughness: 0.96, color: 0xf6e6cf }), grass = { value: t('grass_d', true) }
+    const m = new THREE.MeshStandardMaterial({ map: t('earth_d', true), normalMap: t('earth_n', false), roughness: 0.96, color: 0xe4d8c6 }), grass = { value: t('grass_d', true) }
     m.onBeforeCompile = (s) => {
       s.uniforms.grassMap = grass
       s.vertexShader = 'attribute float green; varying float vGreen; varying vec2 vAt;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vGreen = green; vAt = position.xz;')
@@ -288,11 +306,14 @@ export class Game {
         ` + s.fragmentShader.replace('#include <map_fragment>', `
           vec3 e1 = texture2D(map, vMapUv).rgb, e2 = texture2D(map, vMapUv * .137 + .31).rgb;
           vec3 earth = mix(e1, e2, .45) * mix(.82, 1.12, gn(vAt * .09)) ;
-          earth = mix(earth, vec3(dot(earth, vec3(.33))) * vec3(1.18, 1., .86), .28);
+          earth = mix(earth, vec3(dot(earth, vec3(.33))) * vec3(1.12, 1., .9), .45);
           vec3 g1 = texture2D(grassMap, vMapUv * 1.3).rgb * vec3(1.15, 1.45, .8) * mix(.8, 1.25, gn(vAt * .23 + 9.));
           float patchy = gn(vAt * .55) * .5 + gn(vAt * 1.9) * .3 + gn(vAt * 6.) * .2;
           float k = smoothstep(.5, .72, vGreen * .75 + patchy * .55);
-          diffuseColor.rgb *= mix(earth, g1, k);`)
+          // Beyond the walls the land is patched with scrub and grass, not bare sand
+          float away = 1. - step(-172., vAt.x) * step(vAt.x, 70.) * step(-240., vAt.y) * step(vAt.y, 56.);
+          float scrub = smoothstep(.36, .62, gn(vAt * .028) * .6 + gn(vAt * .11 + 4.) * .28 + gn(vAt * .9) * .12) * away;
+          diffuseColor.rgb *= mix(mix(earth, g1, k), vec3(.075, .105, .038) * (.6 + .8 * gn(vAt * .6)), scrub * .9);`)
     }
     return m
   }
@@ -395,6 +416,19 @@ export class Game {
     }
     this.notices([])
   }
+  private ambience!: Ambience
+  private screen!: EventScreen
+  private feedId = 0
+  private told_ = new Map<string, number>()
+  /** Adds one line about another player. It leaves by itself. */
+  private note_(text: string) {
+    const now = performance.now()
+    if (now - (this.told_.get(text) ?? -60000) < 45000) return
+    this.told_.set(text, now)
+    const id = ++this.feedId
+    this.set({ feed: [...this.ui.feed, { id, text }].slice(-3) })
+    setTimeout(() => { if (!this.dead) this.set({ feed: this.ui.feed.filter((f) => f.id !== id) }) }, 6000)
+  }
   private newsAt = 0
   private requests?: number
   private blocked = new Set<string>()
@@ -405,6 +439,9 @@ export class Game {
     try {
       const n = await this.opt.news(), when = (t: number) => new Date(t).toLocaleString('en-IN', { weekday: 'short', hour: 'numeric', minute: '2-digit' })
       this.blocked = new Set(n.blocked); this.voice?.block(n.blocked)
+      const at = Date.now() + this.offset, soon = n.board.filter((b) => b.ends > at).map((b) => ({ id: b.id, title: b.title, by: b.by, when: b.kind === 'event' ? (b.starts <= at ? 'On now' : when(b.starts)) : 'Notice', now: b.kind === 'event' && b.starts <= at }))
+      this.screen.show(soon)
+      this.set({ next: soon.slice(0, 2).map(({ id, title, when, now }) => ({ id, title, when, now })) })
       this.notices(n.board.map((b) => ({ title: b.title, by: b.by, when: b.kind === 'event' ? when(b.starts) : undefined })))
       this.venues = n.live.filter((l) => l.setting !== 'college' && Number.isFinite(l.x) && Number.isFinite(l.z)).map((l) => ({ x: l.x!, z: l.z!, title: l.title, place: places.find((p) => p.id === l.place)?.name ?? 'the gate' }))
       // Said once for each new request, and not for those that were waiting before the player came in
@@ -637,7 +674,7 @@ export class Game {
   private take(me: Player) {
     this.offset = me.serverTime - Date.now()
     const old = this.ui.me
-    if (old && me.level > old.level) { const opened = places.filter((p) => p.level > old.level && p.level <= me.level).map((p) => p.name.toLowerCase()); this.say(`Level ${me.level}${opened.length ? `. The ${opened.join(' and ')} ${opened.length > 1 ? 'are' : 'is'} open to you` : ''}${old.level < 2 && me.level >= 2 ? '. You can now design your own cycle at the workshop by the gate' : ''}`, 6000) }
+    if (old && me.level > old.level) { this.ambience?.celebrate(this.pos); const opened = places.filter((p) => p.level > old.level && p.level <= me.level).map((p) => p.name.toLowerCase()); this.say(`Level ${me.level}${opened.length ? `. The ${opened.join(' and ')} ${opened.length > 1 ? 'are' : 'is'} open to you` : ''}${old.level < 2 && me.level >= 2 ? '. You can now design your own cycle at the workshop by the gate' : ''}`, 6000) }
     const out = me.status === 'kicked' || me.status === 'banned' || me.status === 'pending'
     if (out && this.live) { this.voice?.stop(); this.voice = undefined; this.live.leave(); this.live = undefined; this.meet([]) }
     if (out) { this.riding?.drop(); document.exitPointerLock?.(); this.water?.dispose(); this.water = undefined }
@@ -681,10 +718,11 @@ export class Game {
       void this.people.make(modelOf(p.character), slot.peer.character as Look).then((person) => {
         if (this.peers.get(p.id) !== slot) return
         slot.pos = new THREE.Vector3(p.x, p.y, p.z); slot.yaw = p.yaw; slot.phase = 0; slot.tag = tag(String(p.name).slice(0, 24))
+        this.note_(`${String(p.name).slice(0, 24)} is on campus`); this.ambience.arrive(slot.pos)
         person.root.add(slot.tag); person.root.position.copy(slot.pos); this.scene.add(person.root); slot.person = person
       })
     }
-    for (const [id, o] of this.peers) if (!seen.has(id)) { this.riding.gone(id); o.person?.dispose(); o.bar?.removeFromParent(); this.peers.delete(id) }
+    for (const [id, o] of this.peers) if (!seen.has(id)) { if (o.person) this.note_(`${String(o.peer.name).slice(0, 24)} left the campus`); this.riding.gone(id); o.person?.dispose(); o.bar?.removeFromParent(); this.peers.delete(id) }
     this.set({ players: this.peers.size + 1 })
   }
   private hear(e: LiveEvent & { from?: string }) {
@@ -732,6 +770,7 @@ export class Game {
     })
     // Closing the tab or switching away saves right then
     on(document, 'visibilitychange', () => { if (document.hidden && this.ui.phase === 'play') void this.pulse() })
+    on(window, 'pointerdown', (e: PointerEvent) => { if (e.pointerType === 'touch') this.touchedAt = performance.now() })
     on(el, 'pointerdown', (e: PointerEvent) => {
       if (this.ui.phase !== 'play') return
       this.sound.start(); this.inputs++; this.mouse.down = true; this.mouse.x = e.clientX; this.mouse.y = e.clientY
@@ -1022,6 +1061,8 @@ export class Game {
     if (this.floor) return a
     if (this.upstairs) { this.hallActs(a); this.jobActs(a); return a }
     a.push(...this.riding.acts())
+    const back = this.climber.back
+    if (back && inside(parkourRect, this.pos.x, this.pos.z) && this.pos.y < floorAt(this.pos.x, this.pos.z) + 0.15) a.push({ x: this.pos.x, z: this.pos.z, r: 1, text: 'Climb back to your checkpoint', run: () => { this.pos.set(back.x, back.top, back.z); this.vel.set(0, 0, 0); this.air = false; this.vy = 0 } })
     for (const [id, x, z] of [['library', -51, frontD + 0.6], ['gym', (gym[0] + gym[1]) / 2, frontK + 0.8], ['auditorium', towerDoor.x, frontD + 0.6]] as const) {
       const need = places.find((p) => p.id === id)!
       if (me.level < need.level) a.push({ x, z, r: 3, text: `The ${id} opens at level ${need.level}. You are level ${me.level}`, run: () => this.say('Do chores, sport and classes to level up'), blocked: true })
@@ -1209,7 +1250,7 @@ export class Game {
     try {
       await this.pulse()
       this.take(await this.sure(() => this.opt.backend.scoreGoal()))
-      this.say(`Goal! ${GOAL.tokens} tokens and ${GOAL.points} points`)
+      this.ambience.celebrate(this.pos); this.say(`Goal! ${GOAL.tokens} tokens and ${GOAL.points} points`)
     } catch (e) { this.say((e as Error).message) }
   }
   async buy(id: Food) {
@@ -1269,7 +1310,7 @@ export class Game {
   private size() {
     this.resized = false
     const w = this.host.clientWidth || innerWidth, h = this.host.clientHeight || innerHeight
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5) * QUALITY[this.tier].scale)
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.light ? 1 : 1.5) * QUALITY[this.tier].scale)
     this.renderer.setSize(w, h)
     this.camera.aspect = w / h; this.camera.fov = w < h ? 68 : 55; this.camera.updateProjectionMatrix()
   }
@@ -1299,7 +1340,14 @@ export class Game {
       this.good = 0
       this.tune(this.tier + (share > 0.7 ? 2 : 1))
     } else if (share > 0.05) this.good = Math.min(this.good, 4)
-    else if (++this.good > this.patience && this.tier > (this.lite ? 1 : 0)) { this.good = 0; this.tune(this.tier - 1) }
+    else if (++this.good > this.patience && this.tier > (this.lite || this.light ? 1 : 0)) { this.good = 0; this.tune(this.tier - 1) }
+  }
+  /** Frames between redraws of the sun's shadows. */
+  private get shade() { return this.light ? Math.max(4, QUALITY[this.tier].shade) : QUALITY[this.tier].shade }
+  /** Saves, remembers the choice and reloads, because the trees and shadows are set up when drawing starts. */
+  setGraphics(next: Graphics) {
+    chooseGraphics(next)
+    void this.save().catch(() => {}).then(() => location.reload())
   }
   private tune(tier: number) {
     this.tier = Math.min(QUALITY.length - 1, tier); this.ui.scale = QUALITY[this.tier].scale
@@ -1325,7 +1373,7 @@ export class Game {
       this.sound.frame(dt, true, 0); this.send(now)
       if (this.resized && draw) this.size()
       if (now > this.uiDue) { this.uiDue = now + 500; this.set({ fps: Math.min(60, Math.round(1000 / this.slow)), ...(now > this.toastUntil ? { toast: '' } : {}) }) }
-      return this.water.step(dt, now, draw, this.frame % QUALITY[this.tier].shade === 0)
+      return this.water.step(dt, now, draw, this.frame % this.shade === 0)
     }
     wind.value += dt
     if (phase === 'play') this.move(dt)
@@ -1354,11 +1402,13 @@ export class Game {
     const late = sinceMidnight(this.now()), soon = late > -9 && late < 0
     if (soon && !this.told && phase === 'play') this.say('Midnight crackers are about to start. Look up over the ground.', 7000)
     this.told = soon
+    this.ambience.update(dt, wind.value, phase === 'play' ? this.pos : focus, this.day.night, !room)
+    this.screen.update(wind.value)
     this.camera.updateMatrixWorld()
     this.frustum.setFromProjectionMatrix(this.whole.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse))
     this.flora.update(focus, QUALITY[this.tier].reach, this.frustum)
     for (const i of this.campus.interiors) { const see = inside(i.rect, this.camera.position.x, this.camera.position.z, 34) && this.camera.position.y > i.above && !(i.zone === 'library' && this.upstairs); for (const m of i.mesh) m.visible = see }
-    this.renderer.shadowMap.needsUpdate = this.frame % QUALITY[this.tier].shade === 0
+    this.renderer.shadowMap.needsUpdate = this.frame % this.shade === 0
     if (phase === 'play') {
       this.sound.frame(dt, room, this.day.night); if (!this.floor) this.water?.leak(this.pos, now)
       if (now > this.newsAt) void this.readNews()
@@ -1396,7 +1446,7 @@ export class Game {
     const eye = this.camera.position, sort = (p: Person) => {
       const at = p.root.position, far = at.distanceToSquared(eye)
       this.ball.center.set(at.x, at.y + 0.9, at.z)
-      const shade = far < QUALITY[this.tier].people ** 2
+      const shade = far < (this.light ? Math.min(12, QUALITY[this.tier].people) : QUALITY[this.tier].people) ** 2
       let seen = far < 144 || this.frustum.intersectsSphere(this.ball)
       if (!seen && shade && this.day.sun.intensity > 0.01) {
         // A character outside the frame can still cast a long shadow into the picture at dawn.
@@ -1456,6 +1506,9 @@ export class Game {
     else if (this.beat) this.pos.copy(this.beat.at)
     else if (this.seated) this.pos.copy(this.seated.at)
     else {
+      this.climbTime = Date.now() / 1000
+      const slid = !this.air && !this.floor ? carry(this.pos.x, this.pos.y, this.pos.z, this.climbTime - dt, this.climbTime) : null
+      if (slid) { this.pos.x += slid.x; this.pos.z += slid.z }
       const next = { x: this.pos.x + this.vel.x * dt, z: this.pos.z + this.vel.z * dt }
       this.hit.push(next, this.pos.y, 0.3)
       if (this.activity === 'badminton') { const c = shuttleCourt, s = this.shuttle.side; next.x = clamp(next.x, c.x - 3.8, c.x + 3.8); next.z = s > 0 ? clamp(next.z, c.z + 0.4, c.z + 7.6) : clamp(next.z, c.z - 7.6, c.z - 0.4) }
@@ -1468,12 +1521,18 @@ export class Game {
       } else this.floor = 0
       next.x = clamp(next.x, edge[0] + 0.6, edge[1] - 0.6); next.z = clamp(next.z, edge[2] + 0.6, edge[3] + 0.5)
       this.pos.x = next.x; this.pos.z = next.z
-      const g = this.floor ? this.floor * STOREY : floorAt(next.x, next.z, this.pos.y)
+      const pad = !this.floor && inside(parkourRect, next.x, next.z) ? padFloor(next.x, next.z, this.pos.y, this.climbTime) : null
+      const g = this.floor ? this.floor * STOREY : pad ?? floorAt(next.x, next.z, this.pos.y)
+      // Walking off a parkour pad is a fall, not a ramp
+      if (!this.air && !this.floor && inside(parkourRect, next.x, next.z) && this.pos.y - g > 0.3) { this.air = true; this.vy = 0 }
       if (this.air) { this.vy -= 12 * dt; this.pos.y += this.vy * dt; if (this.pos.y <= g) { this.pos.y = g; this.air = false; this.vy = 0 } }
       else this.pos.y += (g - this.pos.y) * Math.min(1, dt * 14)
       if (this.activity === 'football') { if (!this.foot.onPitch(this.pos.x, this.pos.z, 4)) this.leave() }
       else if (this.activity && this.activity !== 'badminton' && this.activity !== 'cricket' && Math.hypot(this.pos.x - court.x, this.pos.z - court.z) > 19) this.leave()
     }
+    this.campus.slide(Date.now() / 1000)
+    this.climber.touchDevice = this.coarse || performance.now() - this.touchedAt < 3000
+    if (!this.floor && !this.ride && !this.entering) this.climber.tick(dt, this.pos.x, this.pos.y, this.pos.z, !this.air)
     if (this.ride || this.entering) this.vel.set(0, 0, 0)
     else if (mate) { const p = mate.act ? mate.to : mate.who.root.position; this.yaw += turn(this.yaw, Math.atan2(p.x - this.pos.x, p.z - this.pos.z)) * Math.min(1, dt * 9) }
     else if (this.beat) this.yaw = this.beat.yaw
@@ -1503,9 +1562,10 @@ export class Game {
     const ball = this.hoop.ball, dribble = this.activity === 'basketball' && ball.held && this.mineBall && !this.hoop.charging
     if (!PAIRED.has(h.anim)) h.hands.R = dribble ? this.palm.set(ball.p.x, Math.max(this.pos.y + 0.82, ball.p.y + 0.13), ball.p.z) : undefined
     h.gaze = !this.beat && !this.seated && !this.emote && this.activity !== 'cricket' ? clamp(turn(this.yaw, this.look.yaw), -1, 1) * (Math.abs(turn(this.yaw, this.look.yaw)) > 2.2 ? 0 : 1) : 0
-    h.ground = this.floor || this.activity === 'badminton' ? undefined : floorAt
+    const high = !this.floor && inside(parkourRect, this.pos.x, this.pos.z) && this.pos.y > floorAt(this.pos.x, this.pos.z) + 0.15
+    h.ground = this.floor || high || this.activity === 'badminton' ? undefined : floorAt
     h.update(dt, speed, this.air)
-    if (h.steps !== this.tread) { this.tread = h.steps; if (speed > 0.5 && !b) { const soft = this.pos.y < -0.2; this.sound.step(speed, soft); if (soft && speed > 2.5) this.puff() } }
+    if (h.steps !== this.tread) { this.tread = h.steps; if (speed > 0.5 && !b) { const soft = !high && this.pos.y < -0.2; this.sound.step(speed, soft); if (soft && speed > 2.5) this.puff() } }
   }
   private palm = new THREE.Vector3()
   /** A little dust behind each running step on the earth ground. */
@@ -1850,7 +1910,10 @@ const SPOKEN = ['akriti', 'luminous', 'the-lexis', 'innovative']
 function tag(name: string) {
   const c = document.createElement('canvas'); c.width = 384; c.height = 72
   const g = c.getContext('2d')!
-  g.font = '600 38px Barlow, Arial, sans-serif'; g.textAlign = 'center'; g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.65)'; g.strokeText(name, 192, 48); g.fillStyle = '#fff'; g.fillText(name, 192, 48)
+  g.font = '600 38px Barlow, Arial, sans-serif'; g.textAlign = 'center'
+  const wide = Math.min(372, g.measureText(name).width + 52)
+  g.fillStyle = 'rgba(14,20,26,.6)'; g.beginPath(); g.roundRect(192 - wide / 2, 8, wide, 56, 28); g.fill()
+  g.fillStyle = '#6fdc8c'; g.beginPath(); g.arc(192 - wide / 2 + 16, 36, 6, 0, 7); g.fill(); g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.65)'; g.strokeText(name, 192, 48); g.fillStyle = '#fff'; g.fillText(name, 192, 48)
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false }))
   s.scale.set(1.5, 0.28, 1); s.position.y = 2.02

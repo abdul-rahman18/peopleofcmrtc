@@ -85,6 +85,29 @@ export function makeMaterials(base: string, loader: THREE.TextureLoader) {
   surface('rust', 'rust', 0xffffff, 2)
   surface('grass', 'grass', 0xb9d48c, 2.2)
   surface('soil', 'earth', 0x9a6a4c, 2)
+  // Sun and rain leave marks: blotches, streaks running down walls and splash dirt at the foot.
+  // Paving gets uneven patches so its tile does not visibly repeat.
+  const weather = (shader: THREE.WebGLProgramParametersWithUniforms) => {
+    shader.vertexShader = 'varying vec3 wornAt; varying vec3 wornFace;\n' + shader.vertexShader.replace(
+      '#include <project_vertex>', '#include <project_vertex>\n wornAt = (modelMatrix * vec4(transformed, 1.)).xyz; wornFace = mat3(modelMatrix) * normal;')
+    shader.fragmentShader = `varying vec3 wornAt; varying vec3 wornFace;
+      float wh(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      float wn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(wh(i), wh(i+vec2(1,0)), f.x), mix(wh(i+vec2(0,1)), wh(i+vec2(1,1)), f.x), f.y); }
+      ` + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      {
+        float wall = 1. - smoothstep(.3, .7, abs(normalize(wornFace).y));
+        vec2 side = vec2(wornAt.x + wornAt.z, wornAt.y);
+        float blotch = wn(mix(wornAt.xz * .22, side * .35, wall)) * .65 + wn(mix(wornAt.xz * 1.1, side * 1.4, wall)) * .35;
+        float streak = smoothstep(.52, .9, wn(vec2(side.x * 2.6, side.y * .16))) * wn(side * vec2(.3, .45) + 7.);
+        float foot = (1. - smoothstep(-.1, 1.3, wornAt.y)) * (.5 + .5 * wn(side * 2.2));
+        diffuseColor.rgb *= mix(.86, 1.06, blotch);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.62, .6, .55), wall * clamp(streak * .75 + foot * .6, 0., 1.));
+        // Less sky reaches the last half metre above the ground
+        float contact = smoothstep(-.3, -.05, wornAt.y) * (1. - smoothstep(0., .75, wornAt.y));
+        diffuseColor.rgb *= 1. - wall * contact * .3;
+      }`)
+  }
+  for (const name of ['white', 'ivory', 'pale', 'grey', 'blue', 'steelblue', 'teal', 'cream', 'redbrown', 'boundary', 'drive', 'concrete', 'roof', 'redroof']) m[name].onBeforeCompile = weather
   // Inside
   surface('peach', 'plaster', 0xffd9ae, 3)
   surface('dado', 'plaster', 0x6fa6cc, 3)
@@ -97,6 +120,17 @@ export function makeMaterials(base: string, loader: THREE.TextureLoader) {
   surface('rubber', 'rubber', 0xffffff, 2)
   surface('maroonwood', 'wood', 0x7c2f2a, 2, { roughness: 0.45 })
   surface('redporch', 'brick', 0x9c4a44, 1.6)
+  const fade = canvasTexture(4, 64, (c, w, h) => {
+    const g = c.createLinearGradient(0, 0, 0, h)
+    g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(0.45, 'rgba(0,0,0,.55)'); g.addColorStop(1, 'rgba(0,0,0,0)')
+    c.fillStyle = g; c.fillRect(0, 0, w, h)
+  })
+  // Soft shade under sills, inside window heads and along the foot of walls. Unlit, so it only darkens.
+  m.shade = new THREE.MeshBasicMaterial({
+    color: 0x000000, map: fade, transparent: true, opacity: 0.68, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+  }) as unknown as THREE.MeshStandardMaterial
+  m.shade.userData.noShadow = true
   plain('maroon', 0x8f1f28, 0.55)
   plain('dark', 0x23272c, 0.6)
   plain('black', 0x101214, 0.35)
@@ -158,7 +192,12 @@ export function makeMaterials(base: string, loader: THREE.TextureLoader) {
     shader.vertexShader = 'varying vec3 windowPosition;\n' + shader.vertexShader.replace(
       '#include <project_vertex>', '#include <project_vertex>\nwindowPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;',
     )
-    shader.fragmentShader = 'varying vec3 windowPosition;\nuniform sampler2D driveTrees;\nuniform float afterDark;\n' + shader.fragmentShader.replace(
+    shader.fragmentShader = `varying vec3 windowPosition;
+      uniform sampler2D driveTrees;
+      uniform float afterDark;
+      float paneHash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      float paneNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(paneHash(i), paneHash(i+vec2(1,0)), f.x), mix(paneHash(i+vec2(0,1)), paneHash(i+vec2(1,1)), f.x), f.y); }
+      ` + shader.fragmentShader.replace(
       '#include <opaque_fragment>', `
         vec3 toEye = normalize(cameraPosition - windowPosition);
         vec3 surfaceNormal = transformDirectionByInverseViewMatrix(normal, viewMatrix);
@@ -171,14 +210,22 @@ export function makeMaterials(base: string, loader: THREE.TextureLoader) {
         float fresnel = pow(1. - clamp(abs(dot(toEye, surfaceNormal)), 0., 1.), 5.);
         #ifdef USE_ENVMAP
           vec3 reflectedSky = getIBLRadiance(normalize(vViewPosition), normal, roughnessFactor);
-          vec3 glazingReflection = reflectedSky * mix(vec3(.92, .97, 1.), vec3(.07, .13, .08), canopy);
+          // No sheet of glass is quite flat, so clouds and skyline bend a little from pane to pane
+          vec2 along = vec2(windowPosition.x + windowPosition.z, windowPosition.y);
+          vec3 bent = reflected + (vec3(paneNoise(along * .9), paneNoise(along * .7 + 5.), paneNoise(along * .8 + 11.)) - .5) * .22;
+          vec2 overhead = bent.xz / (abs(bent.y) + .35) + vec2(along.x * .16, along.y * .3);
+          float cloud = smoothstep(.25, .9, paneNoise(overhead * 2.1) * .65 + paneNoise(overhead * 5.3) * .35);
+          float skyline = .04 + paneNoise(vec2(bent.x + bent.z, bent.x - bent.z) * 9.) * .16;
+          float open = smoothstep(skyline - .07, skyline + .07, bent.y);
+          vec3 skyView = reflectedSky * mix(vec3(.74, .9, 1.1), vec3(1.25, 1.25, 1.25), cloud) * mix(1.15, .8, clamp(bent.y, 0., 1.));
+          vec3 glazingReflection = mix(reflectedSky * vec3(.36, .42, .36), skyView, open) * mix(vec3(.92, .97, 1.), vec3(.07, .13, .08), canopy);
           #ifdef OPAQUE
-            outgoingLight = mix(outgoingLight, glazingReflection, mix(mix(.23, .045, afterDark), .88, fresnel));
+            outgoingLight = mix(outgoingLight, glazingReflection, mix(mix(.5, .045, afterDark), .9, fresnel));
           #else
             outgoingLight = glazingReflection + reflectedLight.directSpecular;
           #endif
         #endif
-        diffuseColor.a = mix(mix(.29, .10, afterDark), .9, fresnel);
+        diffuseColor.a = mix(mix(mix(.29, .66, smoothstep(2.8, 5., windowPosition.y)), .10, afterDark), .9, fresnel);
         #include <opaque_fragment>`,
     )
   }

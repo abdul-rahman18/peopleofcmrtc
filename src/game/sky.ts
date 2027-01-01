@@ -128,10 +128,11 @@ export class DayNight {
     this.dome.renderOrder = 1; this.dome.frustumCulled = false
     this.sky.renderOrder = 0
     this.sun.castShadow = true
+    this.sun.shadow.radius = 2.2
     this.sun.shadow.bias = -0.00015; this.sun.shadow.normalBias = 0.035
     this.setShadow(2048)
     scene.add(this.sky, this.dome, this.sun, this.sun.target, this.fill)
-    scene.fog = new THREE.FogExp2(0xbcd0e4, 0.0016)
+    scene.fog = new THREE.FogExp2(0xbcd0e4, 0.0021)
     for (let k = 0; k < pointCount; k++) { const p = new THREE.PointLight(0xffffff, 0, 22, 1.7); this.points.push(p); scene.add(p) }
   }
   setShadow(size: number) {
@@ -157,8 +158,8 @@ export class DayNight {
     const moonlit = up < 0
     this.lightDir.copy(moonlit ? this.moonDir : this.dir)
     this.sun.color.setHex(0x9db8ff)
-    if (!moonlit) this.sun.color.setRGB(1, mix(0.97, 0.62, warm), mix(0.92, 0.34, warm))
-    this.sun.intensity = moonlit ? 1.7 * step(-up, 0.008, 0.22) : 5.15 * step(up, 0.008, 0.22)
+    if (!moonlit) this.sun.color.setRGB(1, mix(0.94, 0.62, warm), mix(0.85, 0.34, warm))
+    this.sun.intensity = moonlit ? 1.7 * step(-up, 0.008, 0.22) : 5.45 * step(up, 0.008, 0.22)
     // Snap in the shadow camera's right/up plane, where one unit here is one texture pixel.
     const texel = 2 * this.shadowSpan / this.sun.shadow.mapSize.x
     this.shadowRight.set(this.lightDir.z, 0, -this.lightDir.x).normalize()
@@ -172,7 +173,7 @@ export class DayNight {
     this.fill.color.setRGB(mix(mix(0.3, 0.95, day), 1, dusk * 0.8), mix(mix(0.4, 0.96, day), 0.78, dusk * 0.8), 1 - dusk * 0.3)
     this.scene.environmentIntensity = mix(mix(1.5, 0.62, day), mix(0.4, 0.55, day), this.inside)
     const fog = this.scene.fog as THREE.FogExp2
-    fog.color.setRGB(mix(0.012, mix(0.6, 0.78, warm), day), mix(0.018, mix(0.72, 0.62, warm), day), mix(0.035, mix(0.85, 0.52, warm), day))
+    fog.color.setRGB(mix(0.012, mix(0.55, 0.78, warm), day), mix(0.018, mix(0.66, 0.62, warm), day), mix(0.035, mix(0.76, 0.52, warm), day))
     this.renderer.toneMappingExposure = mix(mix(1.05, 0.70, day) * (1 - 0.13 * step(up, 0.5, 0.8)) + 0.2 * (1 - step(up, 0.2, 0.42)) * day, mix(0.8, 0.66, day), this.inside)
     this.mats.litglass.emissiveIntensity = lamps * 1.5
     this.mats.lamp.emissiveIntensity = 0.6 + lamps * 4

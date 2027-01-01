@@ -2,9 +2,10 @@ import type { Activity, Art, Character, Chore, Drawing, Food, Mark, Me, Rank, Se
 import type { Saved } from './explore'
 import { extras, OWN_LEVEL, styles, tidy, type Cycle, type CycleDesign } from './cycling'
 import { chores, foods, levelFor, placeAt } from './plan'
+import { TOP, type Climb, type ParkourBackend } from './parkour'
 
 /** The calls the game makes for saved data. client.ts and the practice version both fit it. */
-export type Backend = {
+export type Backend = ParkourBackend & {
   me(): Promise<Me>
   join(name: string, character: Character): Promise<Me>
   beat(b: { x: number; z: number; activity: Activity | null; inputs: number; partners?: string[] }): Promise<Me>
@@ -34,7 +35,7 @@ import { GOAL } from './tips'
 const KEY = 'cmrtc-campus-practice'
 const WEEK = 7 * 864e5
 export type Player = Me
-type Save = Player & { beatAt: number; day: string; art: Drawing[]; mark?: Mark; map?: Saved; seat?: number; cycle?: CycleDesign; goals?: number; goalAt?: number }
+type Save = Player & { beatAt: number; day: string; art: Drawing[]; mark?: Mark; map?: Saved; seat?: number; cycle?: CycleDesign; goals?: number; goalAt?: number; climb?: Climb }
 
 /** Browser-only version for trying the game without accounts. Nothing here is protected or shared. */
 export function practice(): Backend {
@@ -65,7 +66,16 @@ export function practice(): Backend {
   // Everyone is a member here, to try the room
   const taken = (): Seats => ({ member: true, seats: s.seat === undefined ? [] : [{ seat: s.seat, name: s.name ?? 'You', mine: true }] })
   const parked = (): Cycle[] => (s.cycle ? [{ id: s.id, name: s.name ?? 'You', slot: 0, design: s.cycle, mine: true }] : [])
+  const climbed = (): Climb => s.climb ?? { next: 0, done: null }
   return {
+    climb: async () => climbed(),
+    climbStart: async () => { if (!climbed().next) { s.climb = { next: 1, done: null }; out() } return climbed() },
+    climbPoint: async (point, _path, touch) => {
+      // The prize is for real accounts, so practice only remembers how far you got
+      s.climb = point === TOP ? { next: TOP + 1, done: { place: 1, seconds: 0, paid: false, laptop: !touch } } : { next: point + 1, done: null }
+      out()
+      return s.climb
+    },
     me: async () => out(),
     join: async (name, character) => { s.name = name.slice(0, 24); s.character = character; return out() },
     beat: async ({ x, z, activity, inputs, partners }) => {
