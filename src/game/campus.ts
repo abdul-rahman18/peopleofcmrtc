@@ -1,3 +1,4 @@
+import { checkpoints, padAt, pads, PARKOUR_PRIZE, TOP } from './parkour'
 import * as THREE from 'three'
 import { Kit, type Axis, type Box, type Hole } from './kit'
 import { canvasTexture, sign, type Materials } from './materials'
@@ -9,6 +10,9 @@ import { basketballEnds, basketballEquipment, benchSeats, canteen, classDoors, c
 
 export type Lamp = { x: number; y: number; z: number; color: number; power: number; always: boolean }
 export type Campus = {
+  /** Moves the sliding parkour pads. */
+  slide(t: number): void
+ 
   group: THREE.Group
   blockBPortal: { position: THREE.Vector3; fallback: THREE.Group }
   boxes: Box[]
@@ -43,6 +47,19 @@ export function buildCampus(m: Materials, terrain: THREE.Material): Campus {
   }
   const room = (x: number, y: number, z: number, power = 14, color = 0xfff1dc) => lamps.push({ x, y: y - 0.7, z, color, power: power * 0.75, always: true })
 
+  /** A soft shadow on a wall, darkest along its top edge. */
+  const shade = (axis: Axis, c: number, out: number, a0: number, a1: number, y0: number, y1: number) => {
+    const [p, q] = (axis === 'z') === out > 0 ? [a1, a0] : [a0, a1]
+    const pt = (a: number, y: number) => axis === 'x' ? [a, y, c] : [c, y, a]
+    k.quad('shade', pt(p, y0), pt(q, y0), pt(q, y1), pt(p, y1), [[0, 0], [1, 0], [1, 1], [0, 1]])
+  }
+  /** Shade on the paving along a wall, darkest against it. out points away from the wall. */
+  const footing = (axis: Axis, c: number, out: number, a0: number, a1: number, reach = 1.1) => {
+    const [p, q] = (axis === 'x') === out > 0 ? [a0, a1] : [a1, a0]
+    const pt = (a: number, d: number) => axis === 'x' ? [a, 0.025, c + out * d] : [c + out * d, 0.025, a]
+    k.quad('shade', pt(p, reach), pt(q, reach), pt(q, 0), pt(p, 0), [[0, 0], [1, 0], [1, 1], [0, 1]])
+  }
+
   /** One recessed window. out is the direction the wall faces, c the wall's outer plane. */
   let count = 0
   const window = (axis: Axis, c: number, out: number, a: number, y: number, w: number, h: number, o: { glass?: string; surround?: string; ledge?: boolean; bars?: number; driveFacing?: boolean } = {}) => {
@@ -69,6 +86,9 @@ export function buildCampus(m: Materials, terrain: THREE.Material): Campus {
     } else {
       k.slab(axis, g, a0, a1, y, y1, at, at - out * 0.02)
     }
+    // The head of the opening shades the top of the glass, and a sill or frame shades the wall under it
+    if (g !== 'clear') shade(axis, at + out * 0.012, out, a0, a1, y1 - h * 0.3, y1)
+    if (o.surround) shade(axis, c + out * 0.006, out, a0 - 0.14, a1 + 0.14, y - 0.55, y - 0.14)
     const bar = (p: number, q: number, r: number, s: number) => k.slab(axis, 'frame', p, q, r, s, at, at + out * 0.05)
     bar(a0, a0 + 0.06, y, y1); bar(a1 - 0.06, a1, y, y1); bar(a0, a1, y, y + 0.06); bar(a0, a1, y1 - 0.06, y1); bar(a0, a1, y + h * 0.66, y + h * 0.66 + 0.05)
     for (let q = 1; q < (o.bars ?? 3); q++) { const p = a0 + (w * q) / (o.bars ?? 3); bar(p - 0.025, p + 0.025, y, y1) }
@@ -655,12 +675,17 @@ export function buildCampus(m: Materials, terrain: THREE.Material): Campus {
     k.box('cream', a0, a1, 0, 3.6, b0, b1, true); k.gable('redroof', 'cream', a0 - 0.8, a1 + 0.8, b0 - 0.6, b1 + 0.6, 3.6, 2, 'z')
     for (let z = b0 + 3; z < b1; z += 4.5) window('z', a1 + 0.17, 1, z, 1, 1.6, 1.3, { surround: 'white' })
     // Low houses to the south-west, warehouses to the west
-    const hue = ['cream', 'pale', 'white', 'grey', 'grey', 'steelblue']
+    const hue = ['cream', 'pale', 'white', 'cream', 'grey', 'steelblue', 'peach', 'pale']
     let seed = 7
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
     for (let q = 0; q < 90; q++) {
       const x = 74 + rnd() * 90, z = -100 - rnd() * 190, w = 8 + rnd() * 6, d = 8 + rnd() * 6, h = 3.4 * (1 + Math.floor(rnd() * 3)), mat = hue[Math.floor(rnd() * hue.length)]
       k.box(mat, x, x + w, 0, h, z, z + d); k.box('white', x - 0.2, x + w + 0.2, h, h + 0.7, z - 0.2, z + d + 0.2)
+      // Balconies towards the college and a stair room on the roof break up the plain blocks
+      for (let y = 3.4; y < h; y += 3.4) { k.box('white', x - 0.9, x, y - 0.12, y, z + 1, z + d - 1); k.box('frame', x - 0.9, x - 0.86, y + 0.85, y + 0.93, z + 1, z + d - 1) }
+      if (q % 3) k.box(mat, x + w - 3, x + w - 0.4, h, h + 2.4, z + d - 3.2, z + d - 0.4)
+      // A water tank on most roofs, as on the houses around the college
+      if (q % 4) k.box('charcoal', x + 1, x + 2.8, h + 0.7, h + 2.2, z + 1, z + 2.8)
       for (let y = 1; y < h; y += 3.4) for (let v = z + 1.5; v < z + d - 1; v += 3) k.box(rnd() < 0.35 ? 'litglass' : 'glass', x - 0.03, x, y, y + 1.2, v, v + 1.2)
     }
     for (const [x, z, w, d] of [[95, -60, 50, 70], [150, -30, 40, 60], [110, 40, 60, 40]]) { k.box('grey', x, x + w, 0, 8, z, z + d); k.gable('roof', 'grey', x - 1, x + w + 1, z - 1, z + d + 1, 8, 3, 'z') }
@@ -669,6 +694,25 @@ export function buildCampus(m: Materials, terrain: THREE.Material): Campus {
     for (const x of [-9.4, 9.4]) { bed(x - 0.9, x + 0.9, 6, 38) } bed(-0.6, 0.6, 8, 38)
     for (let z = 8; z < 38; z += 2.4) for (const x of [-9.4, 0, 9.4]) trees.push({ kind: 'bush', x, z, s: 0.75, r: z + x })
   }
+
+  // ------------------------------------------------------------------ Where walls meet the ground
+  k.zone = 'ground'
+  // A wall two blocks share has rooms on both sides, not paving
+  const joined = (z: number) => wings.filter(({ rect }) => Math.abs(rect[2] - z) < 0.5 || Math.abs(rect[3] - z) < 0.5).length > 1
+  for (const { rect: [x0, x1, z0, z1] } of wings) {
+    footing('z', x0, -1, z0, z1); footing('z', x1, 1, z0, z1)
+    if (!joined(z0)) footing('x', z0, -1, x0, x1)
+    if (!joined(z1)) footing('x', z1, 1, x0, x1)
+  }
+  for (const rect of [library, gym, canteen, hostel, shed]) {
+    // The library and gym walls stand behind the terrace their plan rectangles include
+    const [x0, x1, z0] = rect, z1 = rect === library ? frontD : rect === gym ? frontK : rect[3]
+    footing('z', x0, -1, z0, z1); footing('z', x1, 1, z0, z1); footing('x', z0, -1, x0, x1)
+    // The canteen's front stands open
+    if (rect !== canteen) footing('x', z1, 1, x0, x1)
+  }
+  for (const [a, b] of [[edge[0], -163], [-154, -7.4], [7.4, edge[1]]]) footing('x', -0.15, -1, a, b, 0.9)
+  footing('z', edge[0] + 0.15, 1, edge[2], 0, 0.9); footing('z', edge[1] - 0.15, -1, edge[2], 0, 0.9)
 
   // ------------------------------------------------------------------ Planting
   let seed = 41
@@ -706,7 +750,12 @@ export function buildCampus(m: Materials, terrain: THREE.Material): Campus {
   k.zone = 'ground'
   const group = new THREE.Group()
   const decal = (x: number, z: number, w: number, l: number, draw: (c: CanvasRenderingContext2D, px: (v: number) => number) => void, rough = 0.85) => {
-    const s = Math.min(48, 1536 / Math.max(w, l)), map = canvasTexture(Math.round(w * s), Math.round(l * s), (c) => { c.lineWidth = 0.07 * s; c.strokeStyle = '#f4f3ee'; draw(c, (v) => v * s) })
+    const s = Math.min(48, 1536 / Math.max(w, l)), map = canvasTexture(Math.round(w * s), Math.round(l * s), (c, cw, ch) => {
+      c.lineWidth = 0.07 * s; c.strokeStyle = '#f4f3ee'; draw(c, (v) => v * s)
+      // Grit in the surface, only where something was painted
+      c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-atop'
+      for (let q = (cw * ch) / 22; q > 0; q--) { c.fillStyle = q % 2 ? 'rgba(20,16,12,.08)' : 'rgba(255,248,232,.07)'; c.fillRect(Math.random() * cw, Math.random() * ch, 2, 2) }
+    })
     const p = new THREE.Mesh(new THREE.PlaneGeometry(w, l), new THREE.MeshStandardMaterial({ map, transparent: true, roughness: rough, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false }))
     p.rotation.x = -Math.PI / 2; p.position.set(x, heightAt(x, z) + 0.02, z); p.receiveShadow = true; group.add(p)
   }
@@ -830,6 +879,29 @@ export function buildCampus(m: Materials, terrain: THREE.Material): Campus {
   gateway('library', 'AUDITORIUM', 'auditorium', towerDoor.x, 2.3, -153.3, { w: towerDoor.w, h: 2.75, y: 0, z: frontD })
   gateway('canteen', 'CANTEEN', 'canteen', (canteen[0] + canteen[1]) / 2, 3, canteen[3] + 4.4, { w: 3.2, h: 2.6, y: 0, z: canteen[3] })
 
+  // ------------------------------------------------------------------ Parkour course on the ground
+  k.zone = 'ground'
+  const sliders: { mesh: THREE.Mesh; pad: (typeof pads)[number] }[] = []
+  for (const p of pads) {
+    const mat = p.cp === TOP ? 'yellow' : p.cp !== undefined ? 'redporch' : p.move ? 'maroon' : 'charcoal', low = p.top - 0.22, w = p.w / 2, d = p.d / 2
+    if (p.move) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(p.w, 0.22, p.d), m[mat]); mesh.position.set(p.x, p.top - 0.11, p.z); mesh.castShadow = mesh.receiveShadow = true
+      signs.add(mesh); sliders.push({ mesh, pad: p })
+      continue
+    }
+    k.box(mat, p.x - w, p.x + w, low, p.top, p.z - d, p.z + d, true, true)
+    k.box('yellow', p.x - w, p.x + w, p.top - 0.06, p.top + 0.002, p.z + d, p.z + d + 0.02)
+    // Thin legs, so the course stands on the ground
+    for (const [x, z] of w + d > 1.4 ? [[p.x - w + 0.1, p.z - d + 0.1], [p.x + w - 0.1, p.z + d - 0.1]] : [[p.x, p.z]]) if (low > GROUND_Y + 0.05) k.cylinder('steel', x, z, GROUND_Y, low, 0.06, 0.06, 8)
+  }
+  const first = checkpoints[0], last = checkpoints[TOP]
+  put(sign(`PARKOUR  REACH THE TOP FOR \u20B9${PARKOUR_PRIZE}`, 4.6, 0.55, { bg: '#5a1c1f', fg: '#f7e3a1' }), first.x, GROUND_Y + 2.7, first.z + 2.2, 0)
+  put(sign('Prize for laptop players only, once each', 4.6, 0.34, { bg: '#2b2a2c', fg: '#e9ecef', font: 'Barlow, Arial, sans-serif' }), first.x, GROUND_Y + 2.22, first.z + 2.2, 0)
+  for (const x of [-2.4, 2.4]) k.cylinder('steel', first.x + x, first.z + 2.2, GROUND_Y, GROUND_Y + 3, 0.06, 0.06, 8, true)
+  k.cylinder('steel', last.x - 1.4, last.z - 1.4, last.top, last.top + 2.4, 0.05, 0.05, 8)
+  put(sign('TOP', 1.1, 0.6, { bg: '#9b1f2a' }), last.x - 0.82, last.top + 2.05, last.z - 1.4, 0)
+  const slide = (t: number) => { for (const s of sliders) { const at = padAt(s.pad, t); s.mesh.position.x = at.x; s.mesh.position.z = at.z } }
+
   const boards = buildStalls(k), members = buildMembers(k, lamps)
   const built = k.build()
   built.add(...boards, ...members.meshes)
@@ -837,5 +909,5 @@ export function buildCampus(m: Materials, terrain: THREE.Material): Campus {
   group.add(built, signs, blockBPortal.fallback)
   const interiors = [...wings, { id: 'library', rect: library }, { id: 'hall', rect: library }, { id: 'tower', rect: tower }, { id: 'gym', rect: gym }, { id: 'canteen', rect: canteen }].map((r) => ({ zone: r.id, rect: r.rect as Rect, mesh: built.children.filter((c) => c.name.startsWith(r.id + '-in|')) as THREE.Object3D[], above: r.id === 'hall' ? hall.y0 : -9 }))
   group.add(...seats); interiors.find((i) => i.zone === 'hall')!.mesh.push(...seats)
-  return { group, blockBPortal, boxes: k.boxes, lamps, trees, props, doors, interiors, benches, members }
+  return { group, slide, blockBPortal, boxes: k.boxes, lamps, trees, props, doors, interiors, benches, members }
 }

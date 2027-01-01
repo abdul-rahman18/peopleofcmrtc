@@ -97,6 +97,7 @@ export default function Pause({ game, ui, links, touch, signOut }: Props) {
         </>}
         {page === 'options' && <>
           <Line onPick={() => game.hush()}>sound {ui.sound ? 'on' : 'off'}</Line>
+          <Line onPick={() => game.setGraphics(game.graphics === 'auto' ? 'light' : game.graphics === 'light' ? 'full' : 'auto')}>graphics: {game.graphics === 'auto' ? `auto (${game.light ? 'light' : 'full'})` : game.graphics}</Line>
           <Line onPick={() => out(() => game.open('help'))}>controls</Line>
           {signOut && <Line onPick={() => void game.save().then(signOut).then(() => location.reload())}>sign out</Line>}
           <Line onPick={back}>back</Line>

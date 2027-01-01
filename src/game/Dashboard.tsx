@@ -3,13 +3,14 @@ import { useCallback, useEffect, useState } from 'react'
 import Admin, { type AdminData } from './Admin'
 import { call, configured, signedOut } from './client'
 import Members from './MembersAdmin'
+import Parkour from './ParkourAdmin'
 import SignIn from './SignIn'
 import Posts, { type Act } from './Posts'
 import type { Desk } from './social'
 import css from './panel.module.css'
 import hub from './hub.module.css'
 
-type Tab = 'posts' | 'posters' | 'members' | 'reports' | 'players'
+type Tab = 'posts' | 'posters' | 'members' | 'parkour' | 'reports' | 'players'
 
 /** The one page for running the game: admins get every tab, club and department posters get the first. */
 export default function Dashboard() {
@@ -57,6 +58,7 @@ export default function Dashboard() {
     ['posts', 'Events and notices' + (desk?.admin && waiting ? ' (' + waiting + ' to approve)' : '')],
     ['posters', 'Clubs and posting'],
     ['members', 'Members room'],
+    ['parkour', 'Parkour prizes'],
     ['reports', 'Reported people' + (desk?.reports.length ? ' (' + desk.reports.length + ')' : '')],
     [
       'players',
@@ -91,6 +93,7 @@ export default function Dashboard() {
       {desk && (tab === 'posts' || !desk.admin) && <Posts desk={desk} act={act} error={error} />}
       {desk?.admin && tab === 'posters' && <Posters desk={desk} act={act} />}
       {desk?.admin && tab === 'members' && <Members />}
+      {desk?.admin && tab === 'parkour' && <Parkour />}
       {desk?.admin && tab === 'reports' && <Reports desk={desk} act={act} />}
       {desk?.admin && tab === 'players' && <Admin inside />}
     </main>

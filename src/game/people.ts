@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import type { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { female } from './plan'
-import { dyed, extras, tidyLook, type Look } from './looks'
+import { dyed, extras, lifelike, tidyLook, type Look } from './looks'
 
 export type Anim = 'idle' | 'walk' | 'run' | 'jump' | 'wave' | 'sit' | 'lift' | 'sweep' | 'throw' | 'cheer' | 'talk' | 'drink' | 'phone' | 'work' | 'bat' | 'swing' | 'kick' | 'clap' | 'laugh' | 'dance' | 'present' | 'stretch' | 'pick' | 'namaste' | 'shake' | 'five' | 'bump' | 'ride'
 const CLIP: Partial<Record<Anim, string>> = { jump: 'idle', namaste: 'idle', dance: 'idle', laugh: 'idle', lift: 'idle', sweep: 'work', throw: 'idle', bat: 'idle', swing: 'idle', kick: 'idle', shake: 'idle', five: 'idle', bump: 'idle', ride: 'sit' }
@@ -38,12 +38,11 @@ export class People {
           s.frustumCulled = false
           const mat = s.material as THREE.MeshStandardMaterial
           if (mat.map) mat.map.anisotropy = 4
-          mat.envMapIntensity = 0.8
-          // Hair textures are white where they are clear, so shade thin strands back towards the hair
-          if (mat.name === 'opacity') {
-            mat.alphaTest = 0.5
-            mat.onBeforeCompile = (h) => { h.fragmentShader = h.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb *= mix(.12, 1., smoothstep(.55, 1., diffuseColor.a)); diffuseColor.rgb = min(diffuseColor.rgb, vec3(.5, .4, .3));') }
-          }
+          mat.envMapIntensity = 0.65
+          // The loose hair cards showed as white flecks and stiff spikes. The hair painted on the
+          // head itself is complete and looks more natural, so the cards are not drawn
+          if (mat.name === 'opacity') mat.visible = false
+          else lifelike(mat, id)
         })
         return g.scene
       })))
@@ -496,6 +495,6 @@ function blobMaterial() {
   if (blob) return blob
   const c = document.createElement('canvas'); c.width = c.height = 64
   const g = c.getContext('2d')!, r = g.createRadialGradient(32, 32, 2, 32, 32, 32)
-  r.addColorStop(0, 'rgba(0,0,0,.5)'); r.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64)
+  r.addColorStop(0, 'rgba(0,0,0,.62)'); r.addColorStop(0.4, 'rgba(0,0,0,.36)'); r.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64)
   return (blob = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }))
 }

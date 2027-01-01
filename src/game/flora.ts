@@ -13,12 +13,17 @@ const sway = (mat: THREE.Material, amount: number, solid = false) => {
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
     if (solid) s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb /= max(diffuseColor.a, .12); diffuseColor.a = min(1., diffuseColor.a * 1.2);')
     s.uniforms.wind = wind
+    // No two plants are the same green: each takes its own shade from where it stands
+    s.vertexShader = 'varying float leafShade;\n' + s.vertexShader
+    s.fragmentShader = 'varying float leafShade;\n' + s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      diffuseColor.rgb *= mix(vec3(.74, .82, .7), vec3(1.2, 1.12, .86), leafShade);`)
     s.vertexShader = 'uniform float wind;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       #ifdef USE_INSTANCING
         vec3 root = instanceMatrix[3].xyz;
       #else
         vec3 root = vec3(0.);
       #endif
+      leafShade = fract(sin(dot(root.xz, vec2(12.9898, 78.233))) * 43758.5453);
       float g = max(position.y, 0.) * ${amount.toFixed(4)};
       transformed.x += sin(wind * 1.3 + root.x * .4 + position.y * .6 + position.z) * g;
       transformed.z += cos(wind * 1.05 + root.z * .4 + position.x * .8) * g;`)
@@ -26,6 +31,20 @@ const sway = (mat: THREE.Material, amount: number, solid = false) => {
 }
 type Part = { geometry: THREE.BufferGeometry; material: THREE.Material }
 type Spot = Campus['trees'][number]
+/** Two upright planes crossed, one metre each way and standing on the ground, showing one of the three scanned trees. */
+function crossed(tile: number) {
+  const pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = []
+  for (const turned of [0, 1]) {
+    const s = pos.length / 3
+    for (const [x, y] of [[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]]) { pos.push(turned ? 0 : x, y, turned ? x : 0); nor.push(0, 1, 0); uv.push((tile + x + 0.5) / 3, y) }
+    // Both sides as their own triangles, so the back is lit from above too instead of turning dark
+    idx.push(s, s + 1, s + 2, s, s + 2, s + 3, s, s + 2, s + 1, s, s + 3, s + 2)
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx)
+  return g
+}
+const billboard = (map: THREE.Texture, color = 0xffffff) => new THREE.MeshLambertMaterial({ map, color, alphaTest: 0.3, alphaToCoverage: true })
 /** The sun's shadow map covers 70 m each way, so its corners are just inside this. */
 const SHADED = 104
 
@@ -71,7 +90,8 @@ export class Flora {
   group = new THREE.Group()
   private sets: { spots: Spot[]; at: THREE.Matrix4[]; round: THREE.Sphere[]; group: number[]; seen: boolean[]; meshes: THREE.InstancedMesh[][] }[] = []
   private last = new THREE.Vector3(1e6, 0, 0)
-  constructor(private trees: Spot[]) {}
+  /** light draws fewer shadows and drops far bushes, for built-in graphics. */
+  constructor(private trees: Spot[], private light = false) {}
   async load(loader: GLTFLoader, base: string) {
     const read = async (name: string): Promise<Part[]> => {
       const g = await loader.loadAsync(`${base}props/${name}.glb`), out: Part[] = []
@@ -92,17 +112,46 @@ export class Flora {
       Promise.all(kinds.flatMap((k) => [read(k), read(k + '-far')])),
       read('campus-palm').catch(() => palm()),
     ])
+    // Pictures rendered from scanned trees of millions of triangles, drawn as a few flat ones
+    this.scans = await new THREE.TextureLoader().loadAsync(`${base}tex/trees-far.webp`).catch(() => undefined)
+    if (this.scans) { this.scans.colorSpace = THREE.SRGBColorSpace; this.scans.anisotropy = 4 }
     kinds.forEach((kind, q) => this.add(kind, parts[q * 2], parts[q * 2 + 1]))
     this.add('palm', palmParts, palmParts)
     this.grass()
+    if (this.scans) this.wild()
+  }
+  /** Groves far outside the walls: two crossed pictures each of a scanned tree, never walked up to. */
+  private wild() {
+    const mat = billboard(this.scans!)
+    let seed = 97
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+    // Clear of the campus, the road outside the gate, the houses and the warehouses
+    const taken = (x: number, z: number) => (x > -180 && x < 78 && z > -250 && z < 62) || (z > 36 && z < 58) || (x > 70 && x < 184 && z > -312 && z < -94) || (x > 90 && x < 215 && z > -66 && z < 104)
+    const o = new THREE.Object3D(), tint = new THREE.Color(), shapes = [crossed(0), crossed(1), crossed(2)]
+    // In eight slices round the campus, so those behind the camera are not drawn
+    for (let slice = 0; slice < 8; slice++) {
+      const m = new THREE.InstancedMesh(shapes[slice % 3], mat, 220)
+      let n = 0
+      for (let grove = 0; grove < 90 && n < 220; grove++) {
+        const a = ((slice + rnd()) / 8) * Math.PI * 2, r = 1 + rnd() * rnd() * 1.6
+        const cx = -51 + Math.cos(a) * 160 * r, cz = -110 + Math.sin(a) * 180 * r
+        for (let k = 0; k < 3 + Math.floor(rnd() * 7) && n < 220; k++) {
+          const x = cx + (rnd() - 0.5) * 18, z = cz + (rnd() - 0.5) * 18, size = 5 + rnd() * 6
+          if (taken(x, z)) continue
+          o.position.set(x, heightAt(x, z) - 0.1, z); o.rotation.y = rnd() * 6; o.scale.setScalar(size); o.updateMatrix()
+          m.setMatrixAt(n, o.matrix); m.setColorAt(n++, tint.setHSL(0.2 + rnd() * 0.08, 0.18, 0.72 + rnd() * 0.2))
+        }
+      }
+      m.count = n; m.computeBoundingSphere(); this.group.add(m)
+    }
   }
   private add(kind: Spot['kind'], near: Part[], far: Part[]) {
     const spots = this.trees.filter((t) => t.kind === kind)
     if (!spots.length) return
-    const make = (parts: Part[], shadow: boolean) => parts.map((p) => {
+    const make = (parts: Part[], shadow: boolean, moves = true) => parts.map((p) => {
       const canvasMap = (p.material as THREE.MeshStandardMaterial).map instanceof THREE.CanvasTexture
       const amount = kind === 'bush' ? 0.02 : 0.006, solid = kind === 'palm' && canvasMap
-      sway(p.material, amount, solid)
+      if (moves) sway(p.material, amount, solid)
       const m = new THREE.InstancedMesh(p.geometry, p.material, spots.length)
       if (shadow) {
         m.customDepthMaterial = new THREE.MeshDepthMaterial()
@@ -120,7 +169,15 @@ export class Flora {
     const o = new THREE.Object3D(), tall = kind === 'bush' ? 1 : 3.4
     const at = spots.map((t) => { o.position.set(t.x, heightAt(t.x, t.z) - 0.04, t.z); o.rotation.y = t.r; o.scale.setScalar(t.s); o.updateMatrix(); return o.matrix.clone() })
     const round = spots.map((t, k) => new THREE.Sphere(new THREE.Vector3(t.x, at[k].elements[13] + tall * t.s, t.z), tall * 1.9 * t.s))
-    this.sets.push({ spots, at, round, group: spots.map(() => 0), seen: spots.map(() => true), meshes: [make(near, true), near === far ? [] : make(far, true), near === far ? [] : make(far, false)] })
+    // Past the reach of the shadows a big tree becomes a flat picture of a scanned one, in a fraction of the triangles
+    let flat: THREE.InstancedMesh[] | undefined
+    if (this.scans && (kind === 'tree-a' || kind === 'tree-b')) {
+      const box = new THREE.Box3()
+      for (const p of near) { p.geometry.computeBoundingBox(); box.union(p.geometry.boundingBox!) }
+      const scan = kind === 'tree-a' ? { tile: 0, fill: 0.81 } : { tile: 1, fill: 1 }, size = box.max.y / scan.fill
+      flat = make([{ geometry: crossed(scan.tile).scale(size, size, size), material: billboard(this.scans, 0xcfdcb0) }], false, false)
+    }
+    this.sets.push({ spots, at, round, group: spots.map(() => 0), seen: spots.map(() => true), meshes: [make(near, true), near === far ? [] : make(far, true), near === far ? [] : (flat ?? make(far, false))] })
   }
   private grass() {
     const t = canvasTexture(256, 128, (c, w, h) => { for (let k = 0; k < 90; k++) { const x = 8 + Math.random() * (w - 16), l = 34 + Math.random() * 84; c.strokeStyle = ['#6f8f3a', '#86a145', '#58772d', '#a3a758'][k % 4]; c.lineWidth = 2.4; c.beginPath(); c.moveTo(x, h); c.quadraticCurveTo(x + 2, h - l * 0.6, x + (Math.random() - 0.5) * 34, h - l); c.stroke() } })
@@ -151,7 +208,9 @@ export class Flora {
       let changed = moved
       if (moved) s.spots.forEach((t, k) => {
         const d = (t.x - focus.x) ** 2 + (t.z - focus.z) ** 2
-        s.group[k] = !s.meshes[1].length || (!t.light && d < reach * reach * (t.kind === 'bush' ? 0.3 : 1)) ? 0 : s.meshes[2].length && d > SHADED * SHADED ? 2 : 1
+        const shaded = this.light ? 45 : SHADED
+        if (this.light && t.kind === 'bush' && d > 75 * 75) { s.group[k] = 3; return }
+        s.group[k] = !s.meshes[1].length || (!t.light && d < reach * reach * (t.kind === 'bush' ? 0.3 : 1)) ? 0 : s.meshes[2].length && d > shaded * shaded ? 2 : 1
       })
       for (let k = 0; k < s.spots.length; k++) { const v = !view || view.intersectsSphere(s.round[k]); if (v !== s.seen[k]) { s.seen[k] = v; changed = true } }
       if (!changed) continue
@@ -166,4 +225,5 @@ export class Flora {
     }
   }
   private reach = 0
+  private scans?: THREE.Texture
 }

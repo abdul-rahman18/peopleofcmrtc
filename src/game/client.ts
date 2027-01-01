@@ -1,6 +1,7 @@
 import { cloud } from '../client'
 import type { Saved } from './explore'
 import type { Cycle, CycleDesign } from './cycling'
+import type { Climb, Finisher, Step } from './parkour'
 
 export type Activity =
   | 'cricket' | 'football' | 'basketball' | 'badminton' | 'weights' | 'treadmill' | 'spot' | 'study' | 'class'
@@ -146,3 +147,9 @@ export const takeSeat = (seat: number) => call<Seats>('take_seat', { seat })
 export const cycles = () => call<Cycle[]>('cycles')
 /** Saves the player's design from level 2, and keeps a place for it the first time. */
 export const saveCycle = (design: CycleDesign) => call<Cycle[]>('save_cycle', { design })
+export const climb = () => call<Climb>('climb')
+export const climbStart = () => call<Climb>('climb_start')
+export const climbPoint = (point: number, path: Step[], touch: boolean) => call<Climb>('climb_point', { point, path, touch })
+/** Admins only. */
+export const adminClimbs = () => call<Finisher[]>('admin_climbs')
+export const adminClimbPaid = (player: string, paid: boolean) => call<null>('admin_climb_paid', { player, paid })

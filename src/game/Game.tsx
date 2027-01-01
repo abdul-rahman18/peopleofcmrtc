@@ -58,6 +58,7 @@ export default function GameView({ social, onGame, ...opt }: Props) {
   return (
     <main className={css.root}>
       <div ref={host} className={css.view} />
+      <div className={css.shade} aria-hidden="true" />
       {failed ? <div className={css.center}><p className={css.card}>{failed}</p></div> : game && <Overlay game={game} opt={opt} social={social} />}
     </main>
   )
@@ -130,6 +131,7 @@ function Overlay({ game, opt, social }: { game: Game; opt: Options; social?: Soc
         <div className={css.titleContent} ref={titleContent}>
           <h1><span className={css.titleLead} data-title-line>People of </span><span className={css.titleName} data-title-line>CMRTC</span></h1>
           <p className={css.titleDescription} data-title-detail>Walk the CMR Technical Campus, play for the leaderboard and meet whoever is there.</p>
+          <ul className={css.perks} data-title-detail><li>Live multiplayer</li><li>College events and notices</li><li>Sports, clubs and leaderboard</li></ul>
           {ui.phase === 'loading' ? (
             <div className={css.load} role="progressbar" aria-label="Loading the campus" aria-valuenow={Math.round(ui.progress * 100)}>
               <i style={{ width: `${ui.progress * 100}%` }} />
@@ -193,6 +195,13 @@ function Overlay({ game, opt, social }: { game: Game; opt: Options; social?: Soc
             {ui.practice ? 'Practice, saved only in this browser' : <button onClick={() => game.showPeople()}>{ui.players} on campus</button>} · {ui.fps} fps
           </p>}
           {ui.live && !s && <p className={css.live}>On now at {ui.live.place}: <b>{ui.live.title}</b></p>}
+          {!s && !ui.panel && ui.next.length > 0 && (
+            <button type="button" className={css.next} onClick={() => game.open('news')}>
+              <span>What’s on at CMRTC</span>
+              {ui.next.map((n) => <b key={n.id}>{n.title}<small data-now={n.now || undefined}>{n.when}</small></b>)}
+            </button>
+          )}
+          {ui.feed.length > 0 && <ul className={css.feed} role="log">{ui.feed.map((f) => <li key={f.id}>{f.text}</li>)}</ul>}
           <nav className={css.menu}>
             {touch ? <button onClick={() => game.open('pause')}>Menu{ui.unread + ui.asks > 0 && <span className={css.badge}>{ui.unread + ui.asks}</span>}</button> : links.map((l) => <button key={l.panel} onClick={() => (l.panel === 'people' ? game.showPeople() : game.open(l.panel))}><kbd>{l.key}</kbd> {l.name}{l.count > 0 && <span className={css.badge}>{l.count}</span>}</button>)}
             {!touch && admin}

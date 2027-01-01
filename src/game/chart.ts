@@ -1,5 +1,6 @@
 import { GRID, seats, type Explored } from './explore'
 import { canteen, court, edge, garden, markWalls, MARKS, goal, ground, gym, hostel, library, liftAt, pitch, shed, wings, type Rect } from './plan'
+import { pads } from './parkour'
 
 /** Draws the campus from above, with everything the player has not explored dark, grey and blurred. */
 
@@ -103,6 +104,8 @@ function draw(c: CanvasRenderingContext2D, trees: Tree[]) {
   lines([court.x - court.w / 2 - 1, court.x + court.w / 2 + 1, court.z - court.l / 2 - 1, court.z + court.l / 2 + 1], '#2f9c86'); round(court.x, court.z, 1.8)
   for (const [x, z, w, l] of [[-55, -139.5, 9, 18], [-70, -139.5, 9, 18], [-85, -139.5, 10, 16], [-104, -140, 20, 15], [-31, -112, 9, 7.5]]) lines([x - w / 2, x + w / 2, z - l / 2, z + l / 2], '#d2734f')
   for (const [x, z] of [[goal.x, goal.z], [-130, -30], [-112, -128]]) { c.strokeStyle = '#fff'; c.lineWidth = 0.6; c.strokeRect(x - 1.6, z - 0.8, 3.2, 1.6) }
+  // The parkour course
+  for (const p of pads) box([p.x - p.w / 2, p.x + p.w / 2, p.z - p.d / 2, p.z + p.d / 2], '#7a2226')
   // Buildings: a shadow, the roof, and a lighter rim
   const roof = (r: Rect, f: string, rim: string) => { c.fillStyle = 'rgba(40,50,40,.32)'; c.fillRect(r[0] - 2.4, r[2] - 2.4, r[1] - r[0], r[3] - r[2]); box(r, f); c.strokeStyle = rim; c.lineWidth = 1; c.strokeRect(r[0] + 0.7, r[2] + 0.7, r[1] - r[0] - 1.4, r[3] - r[2] - 1.4) }
   for (let q = 0; q < 26; q++) { const x = 74 + rnd() * 22, z = -285 + rnd() * 205; roof([x, x + 8 + rnd() * 6, z, z + 8 + rnd() * 6], ['#ded6c6', '#cfc7ba', '#e7e1d5'][q % 3], '#f7f3ea') }
